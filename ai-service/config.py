@@ -9,10 +9,12 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 # Load .env from project root (parent of ai-service) then local.
+# Tests set MEDITRACE_DISABLE_DOTENV=1 so a developer key is never used in unit tests.
 ROOT = Path(__file__).resolve().parent.parent
-for candidate in (ROOT / ".env", Path(__file__).resolve().parent / ".env"):
-    if candidate.exists():
-        load_dotenv(candidate, override=False)
+if os.getenv("MEDITRACE_DISABLE_DOTENV") != "1":
+    for candidate in (ROOT / ".env", Path(__file__).resolve().parent / ".env"):
+        if candidate.exists():
+            load_dotenv(candidate, override=False)
 
 
 @dataclass(frozen=True)
@@ -31,7 +33,7 @@ def load_settings() -> Settings:
     key = os.getenv("GEMINI_API_KEY")
     if key:
         key = key.strip()
-    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
     fallback = os.getenv("GEMINI_FALLBACK_MODEL", "").strip() or None
     timeout = int(os.getenv("GEMINI_TIMEOUT_SECONDS", "60"))
     max_upload = int(os.getenv("AI_MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))

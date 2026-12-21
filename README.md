@@ -347,7 +347,7 @@ The Bun backend must be running (default http://127.0.0.1:3000). The AI service 
 ### Gemini configuration
 
 - `GEMINI_API_KEY` (required for AI features)
-- `GEMINI_MODEL` (default `gemini-3.8-flash`)
+- `GEMINI_MODEL` (default `gemini-3.5-flash-lite`)
 - `GEMINI_FALLBACK_MODEL`
 - `GEMINI_TIMEOUT_SECONDS`
 

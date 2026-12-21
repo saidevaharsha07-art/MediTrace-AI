@@ -7,13 +7,32 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+class Measurement(BaseModel):
+    name: str
+    value: str
+    unit: str | None = None
+    reference_range: str | None = None
+    abnormal: bool | None = None
+
+
+class TerminologyItem(BaseModel):
+    term: str
+    explanation: str
+
+
+class TimelineItem(BaseModel):
+    date: str
+    type: str
+    summary: str
+
+
 class DocumentMetadata(BaseModel):
     patient_name: str | None = Field(default=None, description="Patient name if present")
     report_date: str | None = Field(default=None, description="Report date YYYY-MM-DD if present")
     report_type: str | None = Field(default=None, description="Type of report")
-    measurements: list[dict] = Field(default_factory=list, description="List of {name, value, unit, reference_range, abnormal}")
+    measurements: list[Measurement] = Field(default_factory=list, description="Measurements with name, value, unit, reference range and abnormal flag")
     key_findings: list[str] = Field(default_factory=list)
-    terminology: list[dict] = Field(default_factory=list, description="List of {term, explanation}")
+    terminology: list[TerminologyItem] = Field(default_factory=list, description="Terms and their explanations")
     source_locations: list[str] = Field(default_factory=list, description="Where in document each finding appears")
     missing_information: list[str] = Field(default_factory=list)
 
@@ -29,7 +48,7 @@ class DocumentCategory(BaseModel):
 
 class PatientSummary(BaseModel):
     overview: str
-    timeline: list[dict] = Field(default_factory=list, description="Chronological items {date, type, summary}")
+    timeline: list[TimelineItem] = Field(default_factory=list, description="Chronological items with date, type and summary")
     available_documents: list[str] = Field(default_factory=list)
     missing_information: list[str] = Field(default_factory=list)
     disclaimer: str

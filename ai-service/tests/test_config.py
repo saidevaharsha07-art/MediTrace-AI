@@ -18,4 +18,4 @@ def test_validate_startup_warns_without_key(monkeypatch):
 def test_model_default(monkeypatch):
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
     s = load_settings()
-    assert s.gemini_model == "gemini-3.8-flash"
+    assert s.gemini_model == "gemini-3.5-flash-lite"

@@ -27,7 +27,13 @@ class GeminiClient:
         self.timeout = timeout or settings.gemini_timeout_seconds
         self._client: genai.Client | None = None
         if self.api_key:
-            self._client = genai.Client(api_key=self.api_key)
+            self._client = genai.Client(
+                api_key=self.api_key,
+                http_options=types.HttpOptions(
+                    timeout=self.timeout * 1000,
+                    retry_options=types.HttpRetryOptions(attempts=1),
+                ),
+            )
 
     @property
     def available(self) -> bool:
