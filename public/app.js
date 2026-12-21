@@ -451,7 +451,7 @@ function renderAuth(mode = "login", notice = "") {
   app.innerHTML = `
     <div class="auth-shell">
       <section class="auth-hero">
-        <div class="brand-mark"><span class="brand-icon" aria-hidden="true">+</span> MediTrace</div>
+        <div class="brand-mark"><span class="brand-icon" aria-hidden="true">+</span> MediTrace<span class="brand-dot" aria-hidden="true">.</span></div>
         <div>
           <h1>Clear records. Trusted care.</h1>
           <p>One secure workspace for medical records, document verification and patient access.</p>
@@ -656,7 +656,7 @@ function renderShell() {
       <a class="skip-link" href="#view" data-action="skip-main">Skip to main content</a>
       <div class="sidebar-overlay" data-action="close-nav"></div>
       <aside class="sidebar" aria-label="Main navigation">
-        <div class="side-brand"><span class="brand-mark"><span class="brand-icon" aria-hidden="true">+</span> MediTrace</span></div>
+        <div class="side-brand"><span class="brand-mark"><span class="brand-icon" aria-hidden="true">+</span> MediTrace<span class="brand-dot" aria-hidden="true">.</span></span></div>
         <div class="side-role">
           <div class="sr-name">${esc(u.name)}</div>
           <div class="sr-role">${esc(roleLabel(u.role))}${u.specialization ? ` · ${esc(u.specialization)}` : ""}</div>

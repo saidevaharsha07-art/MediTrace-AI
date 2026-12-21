@@ -162,6 +162,11 @@ button {
   letter-spacing: -0.02em;
 }
 
+.brand-dot {
+  color: #a2dbb9;
+  font-weight: 700;
+}
+
 .brand-mark.big {
   font-size: 26px;
   color: var(--navy);
