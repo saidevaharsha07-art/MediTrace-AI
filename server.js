@@ -1458,6 +1458,34 @@ route("POST", "/api/v1/admin/retention/run", ({ req, user }) => {
   return json({ ...result, ...retentionSummary() });
 });
 
+/* ----------------------------- AI ACTIVITY ------------------------ */
+route("POST", "/api/v1/ai/activity", async ({ req, user }) => {
+  if (!user) return fail("Not signed in.", 401);
+  const body = await readJson(req);
+  const feature = clean(body.feature, 80);
+  if (!feature) return fail("Feature is required.");
+  const status = ["success", "error"].includes(String(body.status)) ? String(body.status) : "success";
+  const model = clean(body.model, 80);
+  const details = clean(body.details, 200);
+  const pt = body.prompt_tokens != null ? Number(body.prompt_tokens) : null;
+  const ot = body.output_tokens != null ? Number(body.output_tokens) : null;
+  const tt = body.total_tokens != null ? Number(body.total_tokens) : null;
+  const at = nowIso();
+  db.prepare(
+    `INSERT INTO ai_activity_logs (user_id, actor_name, actor_role, feature, status, model, prompt_tokens, output_tokens, total_tokens, details, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(user.id, user.name, user.role, feature, status, model, Number.isFinite(pt) ? pt : null, Number.isFinite(ot) ? ot : null, Number.isFinite(tt) ? tt : null, details, at);
+  return json({ ok: true });
+});
+
+route("GET", "/api/v1/ai/activity", ({ user }) => {
+  if (!user) return fail("Not signed in.", 401);
+  if (user.role === "admin") {
+    return json({ items: db.query("SELECT * FROM ai_activity_logs ORDER BY id DESC LIMIT 200").all() });
+  }
+  return json({ items: db.query("SELECT * FROM ai_activity_logs WHERE user_id = ? ORDER BY id DESC LIMIT 200").all(user.id) });
+});
+
 /* ------------------------------------------------------------------ */
 /* Static files and security headers                                   */
 /* ------------------------------------------------------------------ */

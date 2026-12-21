@@ -80,6 +80,18 @@ or independently audited. See `COMPLIANCE.md` for the India-specific review.
 - Health check on `/readyz`.
 - Production startup refuses weak configuration.
 
+## AI service security
+
+- No second user database; authentication reuses MediTrace sessions.
+- Authorization enforced by Bun backend; Python never trusts client-supplied patient IDs.
+- Consent checks remain on the server.
+- Document decryption happens in Bun; Python receives decrypted bytes only after access checks.
+- Gemini API key stored only in server-side environment; never in frontend.
+- Uploaded files validated by type and size.
+- Prompt-injection patterns are detected and logged.
+- AI activity logs store metadata only, not raw medical content or prompts.
+- AI-generated content is clearly labeled and requires human review.
+
 ## Testing evidence
 
 - `bun tests/e2e.mjs` — 143 passed, 0 failed.

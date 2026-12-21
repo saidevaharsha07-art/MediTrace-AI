@@ -1,0 +1,89 @@
+MEDICAL_CSS = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&display=swap');
+
+:root {
+  --green: #215c47;
+  --ink: #172f26;
+  --surface: #fffefa;
+  --muted: #5a6b63;
+  --card: #ffffff;
+  --border: #e6efe9;
+}
+
+html, body, [class*="css"] {
+  font-family: 'DM Sans', system-ui, sans-serif;
+  color: var(--ink);
+}
+
+.stApp {
+  background: linear-gradient(180deg, #f4faf6 0%, #fffefa 100%);
+}
+
+h1, h2, h3 {
+  font-family: 'Fraunces', Georgia, serif;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.med-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 20px 22px;
+  box-shadow: 0 4px 18px rgba(23,47,38,0.06);
+  margin-bottom: 14px;
+}
+
+.med-kpi {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  text-align: center;
+  box-shadow: 0 2px 10px rgba(23,47,38,0.05);
+}
+
+.med-kpi .value { font-size: 1.9rem; font-weight: 700; color: var(--green); font-family: 'Fraunces', serif; }
+.med-kpi .label { font-size: 0.82rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+
+.med-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: #e8f3ee;
+  color: var(--green);
+}
+
+.stButton > button {
+  background: var(--green);
+  color: #fffefa;
+  border: none;
+  border-radius: 10px;
+  font-weight: 600;
+  padding: 0.5rem 1.1rem;
+  transition: transform 0.08s ease, box-shadow 0.15s ease;
+}
+.stButton > button:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(33,92,71,0.25); }
+
+[data-testid="stSidebar"] {
+  background: #f0f7f3;
+  border-right: 1px solid var(--border);
+}
+
+.ai-disclaimer {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-style: italic;
+  border-left: 3px solid var(--green);
+  padding-left: 10px;
+  margin-top: 8px;
+}
+</style>
+"""
+
+def inject_css():
+    import streamlit as st
+    st.markdown(MEDICAL_CSS, unsafe_allow_html=True)

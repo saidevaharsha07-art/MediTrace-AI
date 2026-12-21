@@ -320,3 +320,50 @@ See `docs/SECURITY.md` for full details.
 - Repository: https://github.com/saidevaharsha07-art/MediTrace-AI
 
 See also `COMPLIANCE.md`, `DEPLOYMENT.md` and `SECURITY_AUDIT.md`.
+
+## AI service (Phase 2)
+
+MediTrace includes a separate Python AI service under `ai-service/`. It uses Streamlit and Google Gemini. It does not replace the Bun backend; it calls the existing MediTrace REST API with the user's session.
+
+### Python setup
+
+```bash
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+pip install -r ai-service/requirements.txt
+cp .env.example ai-service/.env
+# set GEMINI_API_KEY in ai-service/.env
+```
+
+### Run AI service
+
+```bash
+cd ai-service
+streamlit run app.py
+```
+
+The Bun backend must be running (default http://127.0.0.1:3000). The AI service reads `MEDITRACE_BASE_URL`.
+
+### Gemini configuration
+
+- `GEMINI_API_KEY` (required for AI features)
+- `GEMINI_MODEL` (default `gemini-3.8-flash`)
+- `GEMINI_FALLBACK_MODEL`
+- `GEMINI_TIMEOUT_SECONDS`
+
+Never commit `.env`. Model identifiers change; check https://ai.google.dev/gemini-api/docs/models.
+
+### AI features
+
+- Document Intelligence
+- Patient Insights
+- Role-aware AI Assistant
+- Smart Search
+- AI Analytics
+- AI Activity History
+
+### Tests
+
+```bash
+cd ai-service && python -m pytest -q
+```
