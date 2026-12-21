@@ -34,7 +34,8 @@ def render():
                 try:
                     result = analyze_document(gemini, data, mime)
                     st.json(result)
-                    log_activity(client, "document_intelligence", "success", gemini.model, details=f"mime={mime}")
+                    status = "error" if result.get("error") else "success"
+                    log_activity(client, "document_intelligence", status, gemini.model, details=f"mime={mime}")
                 except Exception as exc:
                     st.error(str(exc))
                     log_activity(client, "document_intelligence", "error", gemini.model, details=str(exc)[:100])
@@ -43,7 +44,12 @@ def render():
             text = extract_pdf_text(data)
             if text.strip() and st.button("Categorize document"):
                 with st.spinner("Categorizing..."):
-                    cat = categorize_document(gemini, text)
-                    st.json(cat)
-                    log_activity(client, "categorization", "success", gemini.model)
+                    try:
+                        cat = categorize_document(gemini, text)
+                        st.json(cat)
+                        status = "error" if cat.get("error") else "success"
+                        log_activity(client, "categorization", status, gemini.model)
+                    except Exception as exc:
+                        st.error(str(exc))
+                        log_activity(client, "categorization", "error", gemini.model, details=str(exc)[:100])
     disclaimer()

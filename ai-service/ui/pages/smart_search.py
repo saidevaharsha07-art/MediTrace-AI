@@ -23,10 +23,14 @@ def render():
         with st.spinner("Searching..."):
             try:
                 res = smart_search(gemini, client, user, q)
-                st.write(res.get("answer", ""))
-                if res.get("matches"):
-                    st.dataframe(res["matches"])
-                log_activity(client, "smart_search", "success", gemini.model)
+                if res.get("error"):
+                    st.warning(res["error"])
+                    log_activity(client, "smart_search", "error", gemini.model, details=res["error"][:100])
+                else:
+                    st.write(res.get("answer", ""))
+                    if res.get("matches"):
+                        st.dataframe(res["matches"])
+                    log_activity(client, "smart_search", "success", gemini.model)
             except Exception as exc:
                 st.error(str(exc))
                 log_activity(client, "smart_search", "error", gemini.model, details=str(exc)[:100])

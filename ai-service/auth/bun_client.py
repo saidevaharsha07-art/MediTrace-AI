@@ -12,8 +12,6 @@ from typing import Any
 
 import requests
 
-from . import session as session_mod
-
 logger = logging.getLogger("meditrace.ai.auth")
 
 

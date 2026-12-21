@@ -53,6 +53,8 @@ def chat(gemini: GeminiClient, bun_client, user: dict, message: str,
     system = chat_system(user.get("role", "patient")) + "\n\nContext (authorized data only):\n" + context
     prompt = message
     if history:
-        prompt = "\n".join(f"{h['role']}: {h['content']}" for h in history[-6:]) + "\nuser: " + message
+        prior = [h for h in history if not (h.get("role") == "user" and h.get("content") == message)]
+        if prior:
+            prompt = "\n".join(f"{h['role']}: {h['content']}" for h in prior[-6:]) + "\nuser: " + message
     result = gemini.generate_structured(prompt, ChatResponse, system_instruction=system)
     return result.model_dump() if hasattr(result, "model_dump") else dict(result)

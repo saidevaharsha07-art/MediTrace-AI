@@ -22,6 +22,8 @@ def render():
         with st.spinner("Loading..."):
             try:
                 res = analytics(gemini, client, user)
+                if res.get("warning"):
+                    st.warning(res["warning"])
                 stats = res["stats"]
                 c1, c2, c3 = st.columns(3)
                 with c1:

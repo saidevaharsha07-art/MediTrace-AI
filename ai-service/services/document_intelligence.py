@@ -41,8 +41,6 @@ def analyze_document(gemini: GeminiClient, data: bytes, mime: str) -> dict:
 
     # image
     if mime.startswith("image/"):
-        if contains_injection(""):
-            pass
         prompt = (
             "Analyze this medical image/document. Extract any visible text, metadata, measurements, "
             "and explain terminology. Do not invent data."

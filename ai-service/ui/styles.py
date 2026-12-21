@@ -20,11 +20,31 @@ html, body, [class*="css"] {
   background: linear-gradient(180deg, #f4faf6 0%, #fffefa 100%);
 }
 
-h1, h2, h3 {
+h1, h2, h3, h4, h5, h6 {
   font-family: 'Fraunces', Georgia, serif;
-  color: var(--ink);
+  color: var(--ink) !important;
   letter-spacing: -0.01em;
 }
+
+.stApp p, .stApp li, .stApp label, .stApp [data-testid="stMarkdownContainer"] {
+  color: var(--ink);
+}
+
+[data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3,
+[data-testid="stSidebar"] p, [data-testid="stSidebar"] label, [data-testid="stSidebar"] span {
+  color: var(--ink) !important;
+}
+
+[data-testid="stSidebar"] .stButton > button,
+[data-testid="stSidebar"] .stButton > button p,
+.stApp .stButton > button,
+.stApp .stButton > button p,
+.stApp [data-testid="stFormSubmitButton"] > button,
+.stApp [data-testid="stFormSubmitButton"] > button p {
+  color: #fffefa !important;
+}
+
+.med-kpi .value { color: var(--green) !important; }
 
 .med-card {
   background: var(--card);
@@ -80,6 +100,11 @@ h1, h2, h3 {
   border-left: 3px solid var(--green);
   padding-left: 10px;
   margin-top: 8px;
+}
+
+@media (max-width: 900px) {
+  .med-kpi .value { font-size: 1.35rem; }
+  .med-card { padding: 16px; }
 }
 </style>
 """
