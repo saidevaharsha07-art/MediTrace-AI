@@ -44,6 +44,14 @@ h1, h2, h3, h4, h5, h6 {
   color: #fffefa !important;
 }
 
+.stApp [data-testid="stFormSubmitButton"] > button {
+  background: var(--green) !important;
+  border: none !important;
+  border-radius: 10px;
+  font-weight: 600;
+  padding: 0.5rem 1.1rem;
+}
+
 .med-kpi .value { color: var(--green) !important; }
 
 .med-card {
@@ -60,11 +68,16 @@ h1, h2, h3, h4, h5, h6 {
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 16px;
+  min-height: 118px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   text-align: center;
   box-shadow: 0 2px 10px rgba(23,47,38,0.05);
 }
 
 .med-kpi .value { font-size: 1.9rem; font-weight: 700; color: var(--green); font-family: 'Fraunces', serif; }
+.med-kpi .value.model-value { font-size: clamp(1rem, 1.4vw, 1.5rem); white-space: nowrap; }
 .med-kpi .label { font-size: 0.82rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
 
 .med-badge {
@@ -103,8 +116,15 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 @media (max-width: 900px) {
-  .med-kpi .value { font-size: 1.35rem; }
+  .med-kpi .value,
+  .med-kpi .value.model-value { font-size: 1.45rem; white-space: nowrap; }
   .med-card { padding: 16px; }
+  .stApp [data-testid="stHorizontalBlock"] { flex-wrap: wrap; gap: 10px; }
+  .stApp [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    flex: 1 1 100% !important;
+    width: 100% !important;
+    min-width: 100% !important;
+  }
 }
 </style>
 """

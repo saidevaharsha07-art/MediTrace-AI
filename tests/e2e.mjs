@@ -610,6 +610,35 @@ try {
     const dl = await docClient.fetch("GET", `/api/v1/documents/${docId}/download`);
     check("encrypted document decrypts after restart", dl.status === 200 && dl.text.startsWith("%PDF-1.4"));
   }
+
+  /* ================= AI activity idempotency ================= */
+  console.log("\n# AI activity idempotency");
+  {
+    const aiAdmin = new Client("ai-admin");
+    await aiAdmin.init();
+    const aiLogin = await aiAdmin.login(ADMIN_EMAIL, ADMIN_PASSWORD);
+    check("admin can sign in for AI activity checks", aiLogin.status === 200);
+    const payload = {
+      feature: "document_intelligence",
+      status: "success",
+      model: "test-model",
+      details: "mime=application/pdf",
+      activity_key: "e2e-doc-analyze-key-1",
+    };
+    const first = await aiAdmin.fetch("POST", "/api/v1/ai/activity", { body: payload });
+    const second = await aiAdmin.fetch("POST", "/api/v1/ai/activity", { body: payload });
+    check("first AI activity write succeeds", first.status === 200 && first.data.ok === true && first.data.duplicate === false);
+    check("duplicate AI activity write is ignored", second.status === 200 && second.data.duplicate === true);
+    const list = await aiAdmin.fetch("GET", "/api/v1/ai/activity");
+    const matching = (list.data.items || []).filter((r) => r.activity_key === "e2e-doc-analyze-key-1");
+    check("duplicate request creates one AI activity row", matching.length === 1, `found ${matching.length}`);
+    check("AI activity row keeps metadata only", matching[0]?.feature === "document_intelligence" && matching[0]?.details === "mime=application/pdf");
+    const noKeyA = await aiAdmin.fetch("POST", "/api/v1/ai/activity", { body: { feature: "assistant", status: "success", model: "test-model", details: "no-key" } });
+    const noKeyB = await aiAdmin.fetch("POST", "/api/v1/ai/activity", { body: { feature: "assistant", status: "success", model: "test-model", details: "no-key" } });
+    check("writes without an activity key are still accepted", noKeyA.status === 200 && noKeyB.status === 200);
+    const anon = await rawFetch("GET", "/api/v1/ai/activity");
+    check("AI activity requires sign-in", anon.status === 401);
+  }
 } catch (err) {
   fail++;
   failures.push("Unhandled test error: " + (err?.stack || err));

@@ -20,7 +20,7 @@ def render():
     with c1:
         kpi("Gemini configured", "Yes" if gemini_configured(settings) else "No")
     with c2:
-        kpi("Model", settings.gemini_model)
+        kpi("Model", settings.gemini_model, value_class="model-value")
     with c3:
         kpi("Role", (user or {}).get("role", "—"))
 

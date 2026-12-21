@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from gemini.client import GeminiClient
+from gemini.client import GeminiClient, MSG_NOT_CONFIGURED
 from gemini.prompts import chat_system, SYSTEM_GUARD
 from gemini.schemas import ChatResponse
 
@@ -48,7 +48,7 @@ def build_context(bun_client, user: dict, patient_id: int | None = None) -> str:
 def chat(gemini: GeminiClient, bun_client, user: dict, message: str,
          patient_id: int | None = None, history: list | None = None) -> dict:
     if not gemini.available:
-        return {"error": "Gemini is not configured."}
+        return {"error": MSG_NOT_CONFIGURED}
     context = build_context(bun_client, user, patient_id)
     system = chat_system(user.get("role", "patient")) + "\n\nContext (authorized data only):\n" + context
     prompt = message

@@ -111,7 +111,7 @@ Files are validated by content sniffing, not by the browser-supplied type.
 
 ## AI service architecture
 
-A separate Python process (`ai-service/`) provides AI features. It uses Streamlit for the UI and the official `google-genai` SDK for Gemini. It authenticates by calling the existing Bun `/api/v1/auth/login` endpoint and stores the session token in Streamlit session state. All data access goes through the Bun REST API with the user's session cookie, so existing authorization, consent checks, and encryption remain authoritative. Document bytes are fetched via `/api/v1/documents/:id/download`, which decrypts on the server. AI activity metadata is recorded via `/api/v1/ai/activity` into the `ai_activity_logs` table (migration 004). Raw medical content and prompts are not logged.
+A separate Python process (`ai-service/`) provides AI features. It uses Streamlit for the UI and the official `google-genai` SDK for Gemini. It authenticates by calling the existing Bun `/api/v1/auth/login` endpoint and stores the session token in Streamlit session state. All data access goes through the Bun REST API with the user's session cookie, so existing authorization, consent checks, and encryption remain authoritative. Document bytes are fetched via `/api/v1/documents/:id/download`, which decrypts on the server. AI activity metadata is recorded via `/api/v1/ai/activity` into the `ai_activity_logs` table (migrations 004 and 005). An optional `activity_key` makes repeated writes idempotent. Raw medical content and prompts are not logged.
 
 ## Backup and recovery architecture
 

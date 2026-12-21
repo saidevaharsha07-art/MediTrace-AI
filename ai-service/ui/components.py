@@ -10,8 +10,9 @@ def card(title: str, body: str = "", key: str | None = None):
     st.markdown(html, unsafe_allow_html=True)
 
 
-def kpi(label: str, value):
-    st.markdown(f"<div class='med-kpi'><div class='value'>{value}</div><div class='label'>{label}</div></div>", unsafe_allow_html=True)
+def kpi(label: str, value, value_class: str = ""):
+    cls = f"value {value_class}".strip()
+    st.markdown(f"<div class='med-kpi'><div class='{cls}'>{value}</div><div class='label'>{label}</div></div>", unsafe_allow_html=True)
 
 
 def disclaimer(text: str = "AI-generated content. Not medical advice. Requires human review."):

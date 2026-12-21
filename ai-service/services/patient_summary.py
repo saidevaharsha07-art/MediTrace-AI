@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from gemini.client import GeminiClient
+from gemini.client import GeminiClient, MSG_NOT_CONFIGURED
 from gemini.prompts import patient_summary_prompt, SYSTEM_GUARD
 from gemini.schemas import PatientSummary
 
@@ -27,7 +27,7 @@ def build_patient_context(bun_client, patient_id: int) -> str:
 
 def summarize_patient(gemini: GeminiClient, bun_client, patient_id: int) -> dict:
     if not gemini.available:
-        return {"error": "Gemini is not configured."}
+        return {"error": MSG_NOT_CONFIGURED}
     context = build_patient_context(bun_client, patient_id)
     result = gemini.generate_structured(patient_summary_prompt(context), PatientSummary, system_instruction=SYSTEM_GUARD)
     return result.model_dump() if hasattr(result, "model_dump") else dict(result)

@@ -349,7 +349,11 @@ The Bun backend must be running (default http://127.0.0.1:3000). The AI service 
 - `GEMINI_API_KEY` (required for AI features)
 - `GEMINI_MODEL` (default `gemini-3.5-flash-lite`)
 - `GEMINI_FALLBACK_MODEL`
-- `GEMINI_TIMEOUT_SECONDS`
+- `GEMINI_TIMEOUT_SECONDS` (per-request timeout, default 60)
+- `GEMINI_MAX_RETRIES` (maximum retries for transient errors, default 2, hard cap 3)
+- `GEMINI_TOTAL_TIMEOUT_SECONDS` (total deadline including retries, default 90)
+
+Transient errors (HTTP 429, HTTP 5xx availability errors and network timeouts) are retried within these limits. HTTP 429 respects `Retry-After` when present. Invalid API keys and invalid requests are not retried.
 
 Never commit `.env`. Model identifiers change; check https://ai.google.dev/gemini-api/docs/models.
 

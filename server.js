@@ -1470,12 +1470,13 @@ route("POST", "/api/v1/ai/activity", async ({ req, user }) => {
   const pt = body.prompt_tokens != null ? Number(body.prompt_tokens) : null;
   const ot = body.output_tokens != null ? Number(body.output_tokens) : null;
   const tt = body.total_tokens != null ? Number(body.total_tokens) : null;
+  const activityKey = clean(body.activity_key, 120) || null;
   const at = nowIso();
-  db.prepare(
-    `INSERT INTO ai_activity_logs (user_id, actor_name, actor_role, feature, status, model, prompt_tokens, output_tokens, total_tokens, details, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(user.id, user.name, user.role, feature, status, model, Number.isFinite(pt) ? pt : null, Number.isFinite(ot) ? ot : null, Number.isFinite(tt) ? tt : null, details, at);
-  return json({ ok: true });
+  const result = db.prepare(
+    `INSERT OR IGNORE INTO ai_activity_logs (user_id, actor_name, actor_role, feature, status, model, prompt_tokens, output_tokens, total_tokens, details, created_at, activity_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(user.id, user.name, user.role, feature, status, model, Number.isFinite(pt) ? pt : null, Number.isFinite(ot) ? ot : null, Number.isFinite(tt) ? tt : null, details, at, activityKey);
+  return json({ ok: true, duplicate: result.changes === 0 });
 });
 
 route("GET", "/api/v1/ai/activity", ({ user }) => {

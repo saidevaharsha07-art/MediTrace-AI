@@ -16,6 +16,16 @@ if os.getenv("MEDITRACE_DISABLE_DOTENV") != "1":
         if candidate.exists():
             load_dotenv(candidate, override=False)
 
+MAX_GEMINI_RETRIES = 3
+
+
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        value = default
+    return max(minimum, min(maximum, value))
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -24,6 +34,8 @@ class Settings:
     gemini_model: str
     gemini_fallback_model: str | None
     gemini_timeout_seconds: int
+    gemini_max_retries: int
+    gemini_total_timeout_seconds: int
     max_upload_bytes: int
     ai_history_enabled: bool
 
@@ -35,7 +47,9 @@ def load_settings() -> Settings:
         key = key.strip()
     model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
     fallback = os.getenv("GEMINI_FALLBACK_MODEL", "").strip() or None
-    timeout = int(os.getenv("GEMINI_TIMEOUT_SECONDS", "60"))
+    timeout = _env_int("GEMINI_TIMEOUT_SECONDS", 60, 1, 300)
+    max_retries = _env_int("GEMINI_MAX_RETRIES", 2, 0, MAX_GEMINI_RETRIES)
+    total_timeout = _env_int("GEMINI_TOTAL_TIMEOUT_SECONDS", 90, 1, 600)
     max_upload = int(os.getenv("AI_MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
     history = os.getenv("AI_HISTORY_ENABLED", "1").strip().lower() not in ("0", "false", "no")
     return Settings(
@@ -44,6 +58,8 @@ def load_settings() -> Settings:
         gemini_model=model,
         gemini_fallback_model=fallback,
         gemini_timeout_seconds=timeout,
+        gemini_max_retries=max_retries,
+        gemini_total_timeout_seconds=total_timeout,
         max_upload_bytes=max_upload,
         ai_history_enabled=history,
     )
@@ -64,4 +80,6 @@ def validate_startup(settings: Settings | None = None) -> list[str]:
         warnings.append("GEMINI_MODEL is empty; using default.")
     if s.gemini_timeout_seconds < 5:
         warnings.append("GEMINI_TIMEOUT_SECONDS is very small; requests may time out.")
+    if s.gemini_total_timeout_seconds < s.gemini_timeout_seconds:
+        warnings.append("GEMINI_TOTAL_TIMEOUT_SECONDS is lower than GEMINI_TIMEOUT_SECONDS; the total limit applies.")
     return warnings

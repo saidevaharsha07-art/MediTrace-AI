@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from gemini.client import GeminiClient
+from gemini.client import GeminiClient, MSG_NOT_CONFIGURED
 from gemini.prompts import SYSTEM_GUARD
 
 
@@ -33,7 +33,7 @@ def collect_authorized_items(bun_client, user: dict) -> list[dict]:
 
 def smart_search(gemini: GeminiClient, bun_client, user: dict, query: str) -> dict:
     if not gemini.available:
-        return {"error": "Gemini is not configured."}
+        return {"error": MSG_NOT_CONFIGURED}
     items = collect_authorized_items(bun_client, user)
     # Simple keyword prefilter to avoid sending whole DB.
     q = query.lower()

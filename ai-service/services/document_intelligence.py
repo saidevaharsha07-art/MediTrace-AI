@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-import io
+import hashlib
 import logging
 
-from gemini.client import GeminiClient
+from gemini.client import GeminiClient, MSG_NOT_CONFIGURED
 from gemini.prompts import document_analysis_prompt, SYSTEM_GUARD, contains_injection
 from gemini.schemas import DocumentMetadata
 
 logger = logging.getLogger("meditrace.ai.docintel")
+
+
+def document_request_key(data: bytes, mime: str, action: str) -> str:
+    """Stable opaque key for one document and action, used to prevent duplicates."""
+    digest = hashlib.sha256(data).hexdigest()
+    return f"{action}-{digest}-{mime}"
 
 
 def extract_pdf_text(data: bytes) -> str:
@@ -27,12 +33,12 @@ def extract_pdf_text(data: bytes) -> str:
 
 def analyze_document(gemini: GeminiClient, data: bytes, mime: str) -> dict:
     if not gemini.available:
-        return {"error": "Gemini is not configured."}
+        return {"error": MSG_NOT_CONFIGURED}
 
     if mime == "application/pdf":
         text = extract_pdf_text(data)
         if not text.strip():
-            return {"error": "Could not extract text from PDF."}
+            return {"error": "Could not read this PDF. Upload a valid text-based PDF or an image."}
         if contains_injection(text):
             logger.warning("possible_prompt_injection_in_document")
         prompt = document_analysis_prompt(text)
@@ -50,4 +56,4 @@ def analyze_document(gemini: GeminiClient, data: bytes, mime: str) -> dict:
         )
         return result.model_dump() if hasattr(result, "model_dump") else dict(result)
 
-    return {"error": f"Unsupported mime type: {mime}"}
+    return {"error": "Unsupported document type. Upload a PDF, PNG, JPEG or WebP file."}

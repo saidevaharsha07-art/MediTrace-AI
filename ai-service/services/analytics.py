@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from datetime import datetime
 
-from gemini.client import GeminiClient
+from gemini.client import GeminiClient, MSG_NOT_CONFIGURED
 from gemini.prompts import analytics_prompt, SYSTEM_GUARD
 from gemini.schemas import AnalyticsExplanation
 
@@ -44,7 +44,7 @@ def compute_stats(bun_client, user: dict) -> dict:
 def analytics(gemini: GeminiClient, bun_client, user: dict) -> dict:
     stats = compute_stats(bun_client, user)
     if not gemini.available:
-        return {"stats": stats, "explanation": None, "warning": "Gemini is not configured."}
+        return {"stats": stats, "explanation": None, "warning": MSG_NOT_CONFIGURED}
     explanation = gemini.generate_structured(
         analytics_prompt(str(stats)), AnalyticsExplanation, system_instruction=SYSTEM_GUARD
     )
