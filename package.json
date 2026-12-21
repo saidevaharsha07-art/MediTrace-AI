@@ -1,0 +1,14 @@
+{
+  "name": "meditrace",
+  "version": "1.1.0",
+  "private": true,
+  "description": "MediTrace — role-based healthcare records and document verification platform",
+  "scripts": {
+    "start": "bun server.js",
+    "dev": "bun --watch server.js",
+    "backup": "bun scripts/backup.js",
+    "restore": "bun scripts/restore.js",
+    "rotate-key": "bun scripts/rotate-key.js",
+    "test": "bun tests/e2e.mjs && bun tests/audit-retention.mjs && bun tests/security.mjs"
+  }
+}

@@ -1,0 +1,10 @@
+# Local data, secrets and backups must never be committed.
+.env
+.env.*
+!.env.example
+data/
+backups/
+*.db
+*.db-wal
+*.db-shm
+node_modules/

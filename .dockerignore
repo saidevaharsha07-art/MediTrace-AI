@@ -1,0 +1,12 @@
+# Never send local secrets, data, backups or test files into the Docker build context.
+.env
+.env.*
+!.env.example
+data/
+backups/
+*.db
+*.db-wal
+*.db-shm
+node_modules/
+.git/
+tests/
