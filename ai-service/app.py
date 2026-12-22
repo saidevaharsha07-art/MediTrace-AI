@@ -12,6 +12,7 @@ PAGES = {
     "AI Overview": "ui.pages.overview",
     "Document Intelligence": "ui.pages.document_intelligence",
     "Patient Insights": "ui.pages.patient_insights",
+    "Healthcare Summary": "ui.pages.summary",
     "AI Assistant": "ui.pages.assistant",
     "Smart Search": "ui.pages.smart_search",
     "AI Analytics": "ui.pages.analytics",

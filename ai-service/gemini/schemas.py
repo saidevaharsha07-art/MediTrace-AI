@@ -64,3 +64,103 @@ class AnalyticsExplanation(BaseModel):
     summary: str
     trends: list[str] = Field(default_factory=list)
     caveats: list[str] = Field(default_factory=list)
+
+
+# ---------------- Healthcare Summary (longitudinal) ----------------
+
+class SourceRef(BaseModel):
+    document_id: int | None = None
+    document_name: str | None = None
+    page: str | None = None
+    quotation: str = ""
+    visit_date: str | None = None
+    verification_status: str | None = None
+
+
+class VisitItem(BaseModel):
+    visit_date: str | None = None
+    hospital: str | None = None
+    department: str | None = None
+    reason: str | None = None
+    symptoms: list[str] = Field(default_factory=list)
+    findings: list[str] = Field(default_factory=list)
+    diagnosis: str | None = None
+    investigations: list[str] = Field(default_factory=list)
+    treatment: str | None = None
+    medications: list[str] = Field(default_factory=list)
+    admission_discharge: str | None = None
+    follow_up: str | None = None
+    sources: list[SourceRef] = Field(default_factory=list)
+
+
+class MedicationItem(BaseModel):
+    name: str
+    dosage: str | None = None
+    frequency: str | None = None
+    status: str = "historical"
+    sources: list[SourceRef] = Field(default_factory=list)
+
+
+class MedicationOverview(BaseModel):
+    current: list[MedicationItem] = Field(default_factory=list)
+    historical: list[MedicationItem] = Field(default_factory=list)
+    discontinued: list[MedicationItem] = Field(default_factory=list)
+    changes: list[str] = Field(default_factory=list)
+    conflicts: list[str] = Field(default_factory=list)
+
+
+class PatientOverview(BaseModel):
+    identity: str
+    record_id: str
+    total_visits: int = 0
+    first_visit: str | None = None
+    latest_visit: str | None = None
+    conditions: list[str] = Field(default_factory=list)
+    alerts: list[str] = Field(default_factory=list)
+
+
+class MedicalHistory(BaseModel):
+    past_diagnoses: list[str] = Field(default_factory=list)
+    current_diagnoses: list[str] = Field(default_factory=list)
+    chronic_conditions: list[str] = Field(default_factory=list)
+    surgical_history: list[str] = Field(default_factory=list)
+    hospitalizations: list[str] = Field(default_factory=list)
+    family_history: list[str] = Field(default_factory=list)
+    allergies: list[str] = Field(default_factory=list)
+
+
+class InvestigationOverview(BaseModel):
+    results: list[str] = Field(default_factory=list)
+    trends: list[str] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
+
+
+class ClinicalSummarySections(BaseModel):
+    patient_overview: str = ""
+    medical_background: str = ""
+    chronological_visits: str = ""
+    major_diagnoses: str = ""
+    medication_history: str = ""
+    allergies: str = ""
+    investigations_and_results: str = ""
+    treatment_history: str = ""
+    health_progression: str = ""
+    outstanding_follow_ups: str = ""
+    missing_information: str = ""
+    conflicting_information: str = ""
+    important_clinical_observations: str = ""
+
+
+class HealthcareSummary(BaseModel):
+    patient_overview: PatientOverview
+    visit_timeline: list[VisitItem] = Field(default_factory=list)
+    medical_history: MedicalHistory
+    medications: MedicationOverview
+    investigations: InvestigationOverview
+    clinical_summary: ClinicalSummarySections
+    sources: list[SourceRef] = Field(default_factory=list)
+    missing_information: list[str] = Field(default_factory=list)
+    conflicting_information: list[str] = Field(default_factory=list)
+    generated_at: str | None = None
+    source_document_ids: list[int] = Field(default_factory=list)
+    disclaimer: str = "AI-generated content. Not medical advice. Requires clinician verification."

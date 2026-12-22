@@ -640,10 +640,10 @@ function navItems(role) {
     items.push({ name: "users", label: "Users", icon: "users" }, { name: "patients", label: "Patients", icon: "heart" }, { name: "documents", label: "Documents", icon: "file" }, { name: "requests", label: "Data Requests", icon: "shield" }, { name: "audit", label: "Audit Log", icon: "shield" });
   }
   if (role === "doctor") {
-    items.push({ name: "patients", label: "My Patients", icon: "heart" }, { name: "records", label: "Medical Records", icon: "clipboard" }, { name: "documents", label: "Documents", icon: "file" });
+    items.push({ name: "patients", label: "My Patients", icon: "heart" }, { name: "records", label: "Medical Records", icon: "clipboard" }, { name: "documents", label: "Documents", icon: "file" }, { name: "summary", label: "Summary", icon: "clipboard" });
   }
   if (role === "reviewer") items.push({ name: "documents", label: "Verification Queue", icon: "shield" });
-  if (role === "patient") items.push({ name: "records", label: "My Records", icon: "clipboard" }, { name: "documents", label: "My Documents", icon: "file" }, { name: "privacy", label: "Privacy & Consent", icon: "shield" });
+  if (role === "patient") items.push({ name: "records", label: "My Records", icon: "clipboard" }, { name: "documents", label: "My Documents", icon: "file" }, { name: "summary", label: "Summary", icon: "clipboard" }, { name: "privacy", label: "Privacy & Consent", icon: "shield" });
   items.push({ name: "profile", label: "Profile", icon: "user" });
   return items;
 }
@@ -2366,6 +2366,56 @@ async function renderProfile() {
   });
 }
 
+async function renderSummary() {
+  let patientId = null;
+  if (state.user.role === "patient") {
+    try {
+      const d = await api("/api/v1/dashboard");
+      patientId = d.patient?.id;
+    } catch {
+      patientId = null;
+    }
+  } else {
+    // For staff, require selecting a patient via prompt-like input.
+    const pid = prompt("Enter patient ID for summary:");
+    patientId = pid ? Number(pid) : null;
+  }
+  if (!patientId) {
+    setView(`${pageHead("Healthcare Summary", "Longitudinal patient summary.")}<div class="card">${emptyState("clipboard", "No patient selected", "Select a patient to generate a summary.")}</div>`);
+    return;
+  }
+  const data = await api(`/api/v1/patients/${patientId}/summary`);
+  const o = data.overview || {};
+  setView(`
+    ${pageHead("Healthcare Summary", `Patient: ${esc(o.identity || "")} · ${esc(o.record_id || "")}`)}
+    <div class="stat-grid">
+      ${statCard("clipboard", "teal", "Total visits", o.total_visits ?? 0, "")}
+      ${statCard("clock", "blue", "First visit", fmtDate(o.first_visit), "")}
+      ${statCard("clock", "violet", "Latest visit", fmtDate(o.latest_visit), "")}
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="card-head"><div><div class="card-title">Records</div><div class="card-sub">Chronological visits</div></div></div>
+      ${
+        (data.records || []).length
+          ? `<ul class="activity-list">${data.records
+              .map((r) => `<li class="activity-item"><div class="activity-body"><div class="a-top"><strong>${esc(r.title)}</strong> · ${fmtDate(r.visit_date)}</div><div class="a-meta">${esc(r.diagnosis || "")}</div></div></li>`)
+              .join("")}</ul>`
+          : emptyState("clipboard", "No records", "No medical records available.")
+      }
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="card-head"><div><div class="card-title">Documents</div><div class="card-sub">Accessible documents only</div></div></div>
+      ${
+        (data.documents || []).length
+          ? `<ul class="activity-list">${data.documents
+              .map((d) => `<li class="activity-item"><div class="activity-body"><div class="a-top"><strong>${esc(d.title)}</strong></div><div class="a-meta">${esc(d.doc_type)} · ${esc(d.status)}</div></div></li>`)
+              .join("")}</ul>`
+          : emptyState("file", "No documents", "No accessible documents.")
+      }
+    </div>
+  `);
+}
+
 /* ------------------------------ router ------------------------------- */
 const ROUTES = {
   dashboard: { render: renderDashboard, roles: ROLES },
@@ -2378,6 +2428,7 @@ const ROUTES = {
   users: { render: renderUsers, roles: ["admin"] },
   audit: { render: renderAudit, roles: ["admin"] },
   profile: { render: renderProfile, roles: ROLES },
+  summary: { render: renderSummary, roles: ["admin", "doctor", "patient"] },
 };
 
 const TITLES = {
@@ -2391,6 +2442,7 @@ const TITLES = {
   users: "User Management",
   audit: "Audit Log",
   profile: "My Profile",
+  summary: "Healthcare Summary",
 };
 
 function parseHash() {

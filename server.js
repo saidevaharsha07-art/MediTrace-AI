@@ -1041,6 +1041,42 @@ route("GET", "/api/v1/patients/:id", ({ req, user, params }) => {
   return json({ patient, doctors, records, documents });
 });
 
+route("GET", "/api/v1/patients/:id/summary", ({ req, user, params }) => {
+  if (!user) return fail("Not signed in.", 401);
+  const id = Number(params.id);
+  const access = canAccessPatient(user, id);
+  if (!access.ok) return fail(access.error, access.status);
+  const patient = shapePatient(db.query(patientSelect + " WHERE p.id = ?").get(id));
+  const records = db.query(
+    "SELECT r.*, u.name AS doctor_name FROM records r JOIN users u ON u.id = r.doctor_id WHERE r.patient_id = ? ORDER BY r.visit_date ASC, r.id ASC"
+  ).all(id);
+  let docSql = `SELECT d.id, d.patient_id, d.record_id, d.uploaded_by, d.title, d.doc_type, d.file_name, d.mime, d.size, d.status,
+            d.sensitivity, d.review_notes, d.reviewed_at, d.created_at, u.name AS uploader_name, rv.name AS reviewer_name, r.title AS record_title
+     FROM documents d LEFT JOIN users u ON u.id = d.uploaded_by LEFT JOIN users rv ON rv.id = d.reviewer_id
+     LEFT JOIN records r ON r.id = d.record_id
+     WHERE d.patient_id = ?`;
+  if (user.role === "patient" || user.role === "reviewer") {
+    docSql += " AND (d.sensitivity IS NULL OR LOWER(d.sensitivity) != 'high')";
+  }
+  docSql += " ORDER BY d.created_at ASC";
+  const documents = db.query(docSql).all(id);
+  const visits = records.length;
+  const dates = records.map((r) => r.visit_date).filter(Boolean).sort();
+  logAccess({ user, patientId: id, action: "viewed_summary", entity: "patient", entityId: id, details: `Opened ${patient.full_name}'s healthcare summary.` });
+  return json({
+    patient,
+    records,
+    documents,
+    overview: {
+      identity: patient.full_name,
+      record_id: `MT-${String(patient.id).padStart(4, "0")}`,
+      total_visits: visits,
+      first_visit: dates.length ? dates[0] : null,
+      latest_visit: dates.length ? dates[dates.length - 1] : null,
+    },
+  });
+});
+
 route("PATCH", "/api/v1/patients/:id", async ({ req, user, params }) => {
   if (!user) return fail("Not signed in.", 401);
   const id = Number(params.id);

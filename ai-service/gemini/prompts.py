@@ -47,6 +47,24 @@ def patient_summary_prompt(records_text: str) -> str:
     )
 
 
+def healthcare_summary_prompt(context: str) -> str:
+    return (
+        "Generate a complete, longitudinal healthcare summary for the patient using ONLY the provided authorized records and document text. "
+        "Represent the healthcare journey, not individual document summaries.\n\n"
+        "Requirements:\n"
+        "- Patient overview with identity, record id, visit counts, first/latest visit, conditions, alerts.\n"
+        "- Chronological visit timeline with all available fields.\n"
+        "- Consolidate medical history, distinguishing documented facts from AI interpretation.\n"
+        "- Medication intelligence: current, historical, discontinued, dosages/frequency, changes, conflicts. Never assume old prescriptions are active.\n"
+        "- Investigation trends only when sufficient comparable evidence exists; identify missing results.\n"
+        "- Source traceability: every medical fact must include a SourceRef with document_id, document_name, page (if available), original supporting quotation, visit_date, verification_status.\n"
+        "- Never fabricate medical information or citations.\n"
+        "- Missing and conflicting information lists.\n"
+        "- AI clinical summary sections A-M.\n\n"
+        + sanitize_document_text(context)
+    )
+
+
 def chat_system(role: str) -> str:
     base = {
         "admin": "You are an assistant for an administrator. Explain platform activity and operational info only from provided data.",
