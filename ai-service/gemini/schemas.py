@@ -70,11 +70,14 @@ class AnalyticsExplanation(BaseModel):
 
 class SourceRef(BaseModel):
     document_id: int | None = None
+    record_id: int | None = None
     document_name: str | None = None
-    page: str | None = None
+    field: str | None = None
+    page: int | None = None
     quotation: str = ""
     visit_date: str | None = None
     verification_status: str | None = None
+    evidence_type: str = "document"
 
 
 class VisitItem(BaseModel):

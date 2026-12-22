@@ -108,6 +108,27 @@ class GeminiClient:
         )
         return self._call(prompt, config, schema)
 
+    def generate_text_parts(self, parts: list, *,
+                            system_instruction: str | None = None,
+                            temperature: float = 0.2, max_output_tokens: int = 4096) -> str:
+        if not self._client:
+            raise GeminiError(MSG_NOT_CONFIGURED)
+        content_parts = []
+        for p in parts:
+            if isinstance(p, tuple):
+                data, mime = p
+                content_parts.append(types.Part.from_bytes(data=data, mime_type=mime))
+            elif isinstance(p, bytes):
+                content_parts.append(types.Part.from_bytes(data=data, mime_type="image/png"))
+            else:
+                content_parts.append(str(p))
+        config = types.GenerateContentConfig(
+            temperature=temperature,
+            max_output_tokens=max_output_tokens,
+            system_instruction=system_instruction,
+        )
+        return self._call(content_parts, config)
+
     def generate_structured_parts(self, parts: list, schema: Any, *,
                                  system_instruction: str | None = None,
                                  temperature: float = 0.1) -> Any:

@@ -2367,53 +2367,245 @@ async function renderProfile() {
 }
 
 async function renderSummary() {
-  let patientId = null;
+  let patients = [];
+  let selectedId = state.summaryPatientId || null;
   if (state.user.role === "patient") {
     try {
       const d = await api("/api/v1/dashboard");
-      patientId = d.patient?.id;
+      selectedId = selectedId || d.patient?.id;
     } catch {
-      patientId = null;
+      selectedId = null;
     }
   } else {
-    // For staff, require selecting a patient via prompt-like input.
-    const pid = prompt("Enter patient ID for summary:");
-    patientId = pid ? Number(pid) : null;
+    try {
+      patients = (await api("/api/v1/patients")).patients || [];
+    } catch {
+      patients = [];
+    }
+    if (!selectedId && patients.length) selectedId = patients[0].id;
   }
+  state.summaryPatientId = selectedId;
+
+  const selectorHtml =
+    state.user.role !== "patient"
+      ? `<div class="card" style="margin-bottom:16px">
+          <div class="card-head"><div><div class="card-title">Patient selection</div><div class="card-sub">Choose an authorized patient</div></div></div>
+          <div class="field">
+            <label for="summary-patient">Patient</label>
+            <select id="summary-patient">
+              ${patients.map((p) => `<option value="${p.id}" ${String(p.id) === String(selectedId) ? "selected" : ""}>${esc(p.full_name)} · MT-${String(p.id).padStart(4, "0")}</option>`).join("")}
+            </select>
+          </div>
+        </div>`
+      : "";
+
+  setView(`
+    ${pageHead("Healthcare Summary", "AI-generated longitudinal summary with validated source evidence.")}
+    ${selectorHtml}
+    <div id="summary-root"><div class="loading-block"><span class="loader"></span><span>Loading summary…</span></div></div>
+  `);
+
+  const select = document.getElementById("summary-patient");
+  if (select) {
+    select.addEventListener("change", () => {
+      state.summaryPatientId = Number(select.value);
+      renderSummary();
+    });
+  }
+
+  await loadSummary(selectedId, patients);
+}
+
+async function loadSummary(patientId, patients) {
+  const root = document.getElementById("summary-root");
   if (!patientId) {
-    setView(`${pageHead("Healthcare Summary", "Longitudinal patient summary.")}<div class="card">${emptyState("clipboard", "No patient selected", "Select a patient to generate a summary.")}</div>`);
+    if (root) root.innerHTML = `<div class="card">${emptyState("clipboard", "No patient selected", "Select a patient to generate a summary.")}</div>`;
     return;
   }
-  const data = await api(`/api/v1/patients/${patientId}/summary`);
-  const o = data.overview || {};
-  setView(`
-    ${pageHead("Healthcare Summary", `Patient: ${esc(o.identity || "")} · ${esc(o.record_id || "")}`)}
+  if (root) root.innerHTML = `<div class="loading-block"><span class="loader"></span><span>Loading summary…</span></div>`;
+
+  let patient = null;
+  let latest = null;
+  try {
+    const detail = await api(`/api/v1/patients/${patientId}`);
+    patient = detail.patient;
+  } catch (err) {
+    if (root) root.innerHTML = `<div class="card">${emptyState("alert", "Could not load patient", err.message || "Please try again.")}</div>`;
+    return;
+  }
+  try {
+    const res = await api(`/api/v1/patients/${patientId}/summaries/latest`);
+    latest = res.summary;
+  } catch {
+    latest = null;
+  }
+
+  const canVerify = state.user.role === "admin" || state.user.role === "doctor";
+  const content = latest?.content || null;
+  const overview = content?.patient_overview || {};
+  const statusLabel = latest ? (latest.stale ? "Stale" : latest.status === "verified" ? "Clinician verified" : "Unverified (AI-generated)") : "Not generated";
+
+  root.innerHTML = `
     <div class="stat-grid">
-      ${statCard("clipboard", "teal", "Total visits", o.total_visits ?? 0, "")}
-      ${statCard("clock", "blue", "First visit", fmtDate(o.first_visit), "")}
-      ${statCard("clock", "violet", "Latest visit", fmtDate(o.latest_visit), "")}
+      ${statCard("heart", "teal", "Patient", patient.full_name, `MT-${String(patient.id).padStart(4, "0")}`)}
+      ${statCard("clipboard", "blue", "Total visits", overview.total_visits ?? 0, "")}
+      ${statCard("clock", "violet", "First visit", fmtDate(overview.first_visit), "")}
+      ${statCard("clock", "amber", "Latest visit", fmtDate(overview.latest_visit), "")}
     </div>
+
     <div class="card" style="margin-top:16px">
-      <div class="card-head"><div><div class="card-title">Records</div><div class="card-sub">Chronological visits</div></div></div>
-      ${
-        (data.records || []).length
-          ? `<ul class="activity-list">${data.records
-              .map((r) => `<li class="activity-item"><div class="activity-body"><div class="a-top"><strong>${esc(r.title)}</strong> · ${fmtDate(r.visit_date)}</div><div class="a-meta">${esc(r.diagnosis || "")}</div></div></li>`)
-              .join("")}</ul>`
-          : emptyState("clipboard", "No records", "No medical records available.")
-      }
+      <div class="card-head">
+        <div>
+          <div class="card-title">Summary status</div>
+          <div class="card-sub">${esc(statusLabel)}${latest?.generated_at ? ` · Generated ${fmtDate(latest.generated_at)}` : ""}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary" id="generate-summary">${icon("sparkles", 16)} ${latest ? "Regenerate" : "Generate"} summary</button>
+          ${latest ? `<button class="btn btn-secondary" id="export-summary-pdf">${icon("download", 16)} Export PDF</button>` : ""}
+          ${latest && canVerify && !latest.stale ? `<button class="btn btn-secondary" id="verify-summary">${icon("check", 16)} Verify</button>` : ""}
+        </div>
+      </div>
+      ${latest ? `<div class="info-banner">${icon("shield", 17)}<span>AI-generated content. Not medical advice. Requires clinician verification.</span></div>` : `<div class="info-banner">${icon("info", 17)}<span>No summary has been generated yet. Authorized data is used; restricted documents are excluded.</span></div>`}
     </div>
-    <div class="card" style="margin-top:16px">
-      <div class="card-head"><div><div class="card-title">Documents</div><div class="card-sub">Accessible documents only</div></div></div>
-      ${
-        (data.documents || []).length
-          ? `<ul class="activity-list">${data.documents
-              .map((d) => `<li class="activity-item"><div class="activity-body"><div class="a-top"><strong>${esc(d.title)}</strong></div><div class="a-meta">${esc(d.doc_type)} · ${esc(d.status)}</div></div></li>`)
-              .join("")}</ul>`
-          : emptyState("file", "No documents", "No accessible documents.")
+
+    ${content ? `
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><div><div class="card-title">Patient overview</div><div class="card-sub">Identity and alerts</div></div></div>
+        <div class="cell-main">${esc(overview.identity || patient.full_name)}</div>
+        <div class="cell-sub">Record ID ${esc(overview.record_id || `MT-${String(patient.id).padStart(4, "0")}`)}</div>
+        ${(overview.conditions || []).length ? `<div style="margin-top:8px"><strong>Conditions:</strong> ${esc((overview.conditions || []).join(", "))}</div>` : ""}
+        ${(overview.alerts || []).length ? `<div style="margin-top:8px"><strong>Alerts:</strong> ${esc((overview.alerts || []).join(", "))}</div>` : ""}
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><div><div class="card-title">Healthcare timeline</div><div class="card-sub">Chronological visits</div></div></div>
+        ${(content.visit_timeline || []).length
+          ? `<ul class="activity-list">${(content.visit_timeline || []).map((v) => `<li class="activity-item"><div class="activity-body">
+                <div class="a-top"><strong>${esc(v.visit_date || "")}</strong> · ${esc(v.reason || "")}</div>
+                <div class="a-meta">${esc((v.diagnosis ? `Diagnosis: ${v.diagnosis}` : "") + (v.treatment ? ` · Treatment: ${v.treatment}` : "") + (v.follow_up ? ` · Follow-up: ${v.follow_up}` : ""))}</div>
+                ${(v.symptoms || []).length ? `<div class="a-meta">Symptoms: ${esc((v.symptoms || []).join(", "))}</div>` : ""}
+                ${(v.findings || []).length ? `<div class="a-meta">Findings: ${esc((v.findings || []).join(", "))}</div>` : ""}
+              </div></li>`).join("")}</ul>`
+          : emptyState("clipboard", "No visits", "No visit timeline available.")}
+      </div>
+
+      <div class="grid-2" style="margin-top:16px">
+        <div class="card">
+          <div class="card-head"><div><div class="card-title">Medical history</div><div class="card-sub">Documented facts</div></div></div>
+          ${renderSummaryList("Current diagnoses", content.medical_history?.current_diagnoses)}
+          ${renderSummaryList("Past diagnoses", content.medical_history?.past_diagnoses)}
+          ${renderSummaryList("Chronic conditions", content.medical_history?.chronic_conditions)}
+          ${renderSummaryList("Allergies", content.medical_history?.allergies)}
+          ${renderSummaryList("Surgical history", content.medical_history?.surgical_history)}
+          ${renderSummaryList("Hospitalizations", content.medical_history?.hospitalizations)}
+        </div>
+        <div class="card">
+          <div class="card-head"><div><div class="card-title">Medications</div><div class="card-sub">Status-aware history</div></div></div>
+          ${renderMedicationGroup("Current", content.medications?.current)}
+          ${renderMedicationGroup("Historical", content.medications?.historical)}
+          ${renderMedicationGroup("Discontinued", content.medications?.discontinued)}
+          ${renderSummaryList("Changes", content.medications?.changes)}
+          ${renderSummaryList("Conflicts", content.medications?.conflicts)}
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><div><div class="card-title">Investigations</div><div class="card-sub">Results and trends</div></div></div>
+        ${renderSummaryList("Results", content.investigations?.results)}
+        ${renderSummaryList("Trends", content.investigations?.trends)}
+        ${renderSummaryList("Missing", content.investigations?.missing)}
+      </div>
+
+      <div class="grid-2" style="margin-top:16px">
+        <div class="card">
+          <div class="card-head"><div><div class="card-title">Missing information</div><div class="card-sub">Gaps in the record</div></div></div>
+          ${renderSummaryList("", content.missing_information)}
+        </div>
+        <div class="card">
+          <div class="card-head"><div><div class="card-title">Conflicting information</div><div class="card-sub">Needs clinician review</div></div></div>
+          ${renderSummaryList("", content.conflicting_information)}
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><div><div class="card-title">Source evidence</div><div class="card-sub">Validated references</div></div></div>
+        ${(content.sources || []).length
+          ? `<ul class="activity-list">${(content.sources || []).map((src) => `<li class="activity-item"><div class="activity-body">
+                <div class="a-top"><strong>${esc(src.document_name || "Source")}</strong> · ${esc(src.evidence_type || "document")} · ${esc(src.verification_status || "")}</div>
+                <div class="a-meta">Document ID: ${esc(src.document_id ?? "n/a")} · Page: ${esc(src.page ?? "n/a")} · Visit: ${esc(src.visit_date || "n/a")}</div>
+                ${src.quotation ? `<div class="a-meta">Quotation: ${esc(src.quotation)}</div>` : ""}
+              </div></li>`).join("")}</ul>`
+          : emptyState("file", "No sources", "No source references were returned.")}
+      </div>
+    ` : ""}
+  `;
+
+  const genBtn = document.getElementById("generate-summary");
+  if (genBtn) {
+    genBtn.addEventListener("click", async () => {
+      genBtn.disabled = true;
+      const original = genBtn.innerHTML;
+      genBtn.innerHTML = `${icon("loader", 16)} Generating…`;
+      try {
+        await api(`/api/v1/patients/${patientId}/summaries/generate`, { method: "POST", body: { force: true } });
+        toast("Summary generated.");
+        await loadSummary(patientId, patients);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) return sessionExpired();
+        toast(err.message || "Summary generation failed.", "error");
+      } finally {
+        genBtn.disabled = false;
+        genBtn.innerHTML = original;
       }
-    </div>
-  `);
+    });
+  }
+
+  const exportBtn = document.getElementById("export-summary-pdf");
+  if (exportBtn && latest) {
+    exportBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetch(`/api/v1/patients/${patientId}/summaries/${latest.id}/pdf`, { credentials: "same-origin" });
+        if (!res.ok) throw new Error("PDF export failed.");
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `healthcare-summary-${patientId}-v${latest.version}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        toast(err.message || "PDF export failed.", "error");
+      }
+    });
+  }
+
+  const verifyBtn = document.getElementById("verify-summary");
+  if (verifyBtn && latest) {
+    verifyBtn.addEventListener("click", async () => {
+      try {
+        await api(`/api/v1/patients/${patientId}/summaries/${latest.id}/verify`, { method: "POST" });
+        toast("Summary verified.");
+        await loadSummary(patientId, patients);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) return sessionExpired();
+        toast(err.message || "Verification failed.", "error");
+      }
+    });
+  }
+}
+
+function renderSummaryList(title, items) {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) return "";
+  return `<div style="margin-top:8px"><strong>${esc(title)}:</strong><ul style="margin:4px 0 0 18px">${list.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
+}
+
+function renderMedicationGroup(title, items) {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) return "";
+  return `<div style="margin-top:8px"><strong>${esc(title)}:</strong><ul style="margin:4px 0 0 18px">${list.map((m) => `<li>${esc(m.name)}${m.dosage ? ` · ${esc(m.dosage)}` : ""}${m.frequency ? ` · ${esc(m.frequency)}` : ""}${m.status ? ` (${esc(m.status)})` : ""}</li>`).join("")}</ul></div>`;
 }
 
 /* ------------------------------ router ------------------------------- */

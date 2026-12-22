@@ -357,6 +357,81 @@ function logAccess({ user, patientId, action, entity = "", entityId = null, deta
   ).run(patientId, user?.id ?? null, user?.name || "System", user?.role || "", action, entity, entityId, details, nowIso());
 }
 
+function markSummariesStale(patientId) {
+  try {
+    db.prepare("UPDATE patient_summaries SET stale = 1, status = CASE WHEN status = 'verified' THEN 'stale' ELSE status END WHERE patient_id = ?").run(patientId);
+  } catch {
+    // Table may not exist in older databases; ignore.
+  }
+}
+
+function safeJsonArray(v) {
+  try {
+    const a = JSON.parse(v || "[]");
+    return Array.isArray(a) ? a : [];
+  } catch {
+    return [];
+  }
+}
+
+function pdfEscape(s) {
+  return String(s ?? "").replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+}
+
+function buildSummaryPdf(patient, row, content) {
+  const lines = [];
+  lines.push("MediTrace Healthcare Summary");
+  lines.push(`Patient: ${patient.full_name} (MT-${String(patient.id).padStart(4, "0")})`);
+  lines.push(`Generated: ${row.generated_at}`);
+  lines.push(`Version: ${row.version}`);
+  lines.push(`Status: ${row.stale ? "stale" : row.status}`);
+  const o = content.patient_overview || {};
+  lines.push(`Total visits: ${o.total_visits ?? 0}`);
+  lines.push(`First visit: ${o.first_visit || ""}`);
+  lines.push(`Latest visit: ${o.latest_visit || ""}`);
+  lines.push("");
+  lines.push("Medical history:");
+  for (const x of (content.medical_history?.current_diagnoses || [])) lines.push(`- ${x}`);
+  lines.push("");
+  lines.push("Medications:");
+  for (const m of (content.medications?.current || [])) lines.push(`- ${m.name} ${m.dosage || ""} ${m.frequency || ""}`);
+  lines.push("");
+  lines.push("Investigations:");
+  for (const x of (content.investigations?.results || [])) lines.push(`- ${x}`);
+  lines.push("");
+  lines.push("Missing information:");
+  for (const x of (content.missing_information || [])) lines.push(`- ${x}`);
+  lines.push("");
+  lines.push("Conflicting information:");
+  for (const x of (content.conflicting_information || [])) lines.push(`- ${x}`);
+  lines.push("");
+  lines.push("Source references:");
+  for (const s of (content.sources || [])) lines.push(`- Doc ${s.document_id || ""}: ${s.document_name || ""} p.${s.page || ""} [${s.verification_status || ""}]`);
+  lines.push("");
+  lines.push(content.disclaimer || "AI-generated content. Not medical advice. Requires clinician verification.");
+
+  const text = lines.map((l) => `(${pdfEscape(l)}) Tj T*`).join("\n");
+  const stream = `BT\n/F1 10 Tf\n50 760 Td\n14 TL\n${text}\nET`;
+  const objects = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj",
+    "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj",
+    `5 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj`,
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = [];
+  for (const obj of objects) {
+    offsets.push(pdf.length);
+    pdf += obj + "\n";
+  }
+  const xrefPos = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) pdf += `${String(off).padStart(10, "0")} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
+  return new TextEncoder().encode(pdf);
+}
+
 const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, status: u.status, phone: u.phone || "", specialization: u.specialization || "" });
 
 /* ------------------------------------------------------------------ */
@@ -721,6 +796,7 @@ route("PATCH", "/api/v1/privacy/consent", async ({ req, user }) => {
     details: `Consent "${type === "care_sharing" ? "Share with care team" : "Service data processing"}" ${granted ? "granted" : "withdrawn"} (notice ${CONSENT_NOTICE_VERSION}${minor ? ", guardian confirmed" : ""}${reason ? `, reason: ${reason}` : ""}).`,
     ip: clientIp(req),
   });
+  if (type === "care_sharing") markSummariesStale(p.id);
   return json({ consents: listConsents(p.id), consentHistory: listConsentHistory(p.id, 50) });
 });
 
@@ -1077,6 +1153,218 @@ route("GET", "/api/v1/patients/:id/summary", ({ req, user, params }) => {
   });
 });
 
+route("GET", "/api/v1/patients/:id/summaries", ({ user, params }) => {
+  if (!user) return fail("Not signed in.", 401);
+  const id = Number(params.id);
+  const access = canAccessPatient(user, id);
+  if (!access.ok) return fail(access.error, access.status);
+  const rows = db.query("SELECT * FROM patient_summaries WHERE patient_id = ? ORDER BY version DESC").all(id);
+  const summaries = rows.map((r) => {
+    let content = null;
+    try { content = JSON.parse(r.content_json); } catch { content = null; }
+    return {
+      id: r.id,
+      version: r.version,
+      generated_at: r.generated_at,
+      generated_by: r.generated_by,
+      source_record_ids: safeJsonArray(r.source_record_ids),
+      source_document_ids: safeJsonArray(r.source_document_ids),
+      status: r.status,
+      verified_by: r.verified_by,
+      verified_at: r.verified_at,
+      stale: !!r.stale,
+      content,
+    };
+  });
+  return json({ summaries });
+});
+
+route("GET", "/api/v1/patients/:id/summaries/latest", ({ user, params }) => {
+  if (!user) return fail("Not signed in.", 401);
+  const id = Number(params.id);
+  const access = canAccessPatient(user, id);
+  if (!access.ok) return fail(access.error, access.status);
+  const r = db.query("SELECT * FROM patient_summaries WHERE patient_id = ? ORDER BY version DESC LIMIT 1").get(id);
+  if (!r) return fail("No summary found.", 404);
+  let content = null;
+  try { content = JSON.parse(r.content_json); } catch { content = null; }
+  return json({
+    summary: {
+      id: r.id,
+      version: r.version,
+      generated_at: r.generated_at,
+      generated_by: r.generated_by,
+      source_record_ids: safeJsonArray(r.source_record_ids),
+      source_document_ids: safeJsonArray(r.source_document_ids),
+      status: r.status,
+      verified_by: r.verified_by,
+      verified_at: r.verified_at,
+      stale: !!r.stale,
+      content,
+    },
+  });
+});
+
+route("POST", "/api/v1/patients/:id/summaries/generate", async ({ req, user, params }) => {
+  if (!user) return fail("Not signed in.", 401);
+  const id = Number(params.id);
+  const access = canAccessPatient(user, id);
+  if (!access.ok) return fail(access.error, access.status);
+  const body = await readJson(req).catch(() => ({}));
+  const force = body && body.force === true;
+
+  // Current accessible sources.
+  const records = db.query("SELECT id FROM records WHERE patient_id = ?").all(id);
+  const recordIds = records.map((r) => r.id);
+  let docSql = "SELECT id FROM documents WHERE patient_id = ? AND (sensitivity IS NULL OR LOWER(sensitivity) != 'high')";
+  const docRows = db.query(docSql).all(id);
+  const docIds = docRows.map((d) => d.id);
+  const sourceHash = createHash("sha256").update(JSON.stringify({ records: recordIds, docs: docIds })).digest("hex");
+
+  if (!force) {
+    const latest = db.query("SELECT * FROM patient_summaries WHERE patient_id = ? ORDER BY version DESC LIMIT 1").get(id);
+    if (latest && latest.source_hash === sourceHash && !latest.stale) {
+      let content = null;
+      try { content = JSON.parse(latest.content_json); } catch { content = null; }
+      return json({
+        summary: {
+          id: latest.id,
+          version: latest.version,
+          generated_at: latest.generated_at,
+          generated_by: latest.generated_by,
+          source_record_ids: safeJsonArray(latest.source_record_ids),
+          source_document_ids: safeJsonArray(latest.source_document_ids),
+          status: latest.status,
+          verified_by: latest.verified_by,
+          verified_at: latest.verified_at,
+          stale: !!latest.stale,
+          content,
+        },
+        duplicate: true,
+      });
+    }
+  }
+
+  const aiDir = join(import.meta.dir, "ai-service");
+  const cookie = req.headers.get("cookie") || "";
+  const csrfToken = parseCookies(req)[CSRF_COOKIE] || "";
+  const child = Bun.spawn(["python", "-m", "services.summary_cli"], {
+    cwd: aiDir,
+    env: {
+      ...process.env,
+      PATIENT_ID: String(id),
+      MEDITRACE_BASE_URL: `http://127.0.0.1:${PORT}`,
+      MEDITRACE_COOKIE: cookie,
+      MEDITRACE_CSRF: csrfToken,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+
+  const timer = setTimeout(() => {
+    try { child.kill(); } catch {}
+  }, 180000);
+
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  clearTimeout(timer);
+
+  if (exitCode !== 0) {
+    logAudit({ user, action: "summary_generation_failed", entity: "patient", entityId: id, details: "Healthcare summary generation failed.", ip: clientIp(req) });
+    return fail("Healthcare summary generation failed.", 500);
+  }
+
+  let generated;
+  try {
+    generated = JSON.parse(stdout);
+  } catch {
+    logAudit({ user, action: "summary_generation_failed", entity: "patient", entityId: id, details: "Invalid summary response.", ip: clientIp(req) });
+    return fail("Invalid summary response.", 500);
+  }
+  if (generated && generated.error) {
+    return fail(String(generated.error), 502);
+  }
+
+  const versionRow = db.query("SELECT COALESCE(MAX(version), 0) + 1 AS v FROM patient_summaries WHERE patient_id = ?").get(id);
+  const version = versionRow.v;
+  const now = nowIso();
+  const result = db.prepare(
+    `INSERT INTO patient_summaries (patient_id, version, content_json, generated_at, generated_by, source_record_ids, source_document_ids, source_hash, status, stale, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unverified', 0, ?)`
+  ).run(
+    id,
+    version,
+    JSON.stringify(generated),
+    generated.generated_at || now,
+    user.id,
+    JSON.stringify(recordIds),
+    JSON.stringify(docIds),
+    sourceHash,
+    now
+  );
+  const summaryId = result.lastInsertRowid;
+  logAudit({ user, action: "summary_generated", entity: "patient", entityId: id, details: `Generated healthcare summary version ${version}.`, ip: clientIp(req) });
+  return json({
+    summary: {
+      id: summaryId,
+      version,
+      generated_at: generated.generated_at || now,
+      generated_by: user.id,
+      source_record_ids: recordIds,
+      source_document_ids: docIds,
+      status: "unverified",
+      verified_by: null,
+      verified_at: null,
+      stale: false,
+      content: generated,
+    },
+    duplicate: false,
+  });
+});
+
+route("POST", "/api/v1/patients/:id/summaries/:summaryId/verify", async ({ req, user, params }) => {
+  if (!user) return fail("Not signed in.", 401);
+  if (!["admin", "doctor"].includes(user.role)) return fail("You do not have permission to verify summaries.", 403);
+  const id = Number(params.id);
+  const summaryId = Number(params.summaryId);
+  const access = canAccessPatient(user, id);
+  if (!access.ok) return fail(access.error, access.status);
+  const row = db.query("SELECT * FROM patient_summaries WHERE id = ? AND patient_id = ?").get(summaryId, id);
+  if (!row) return fail("Summary not found.", 404);
+  if (row.stale) return fail("This summary is stale. Regenerate it before verifying.", 409);
+  const now = nowIso();
+  db.prepare("UPDATE patient_summaries SET status = 'verified', verified_by = ?, verified_at = ?, stale = 0 WHERE id = ?").run(user.id, now, summaryId);
+  logAudit({ user, action: "summary_verified", entity: "patient", entityId: id, details: `Verified healthcare summary version ${row.version}.`, ip: clientIp(req) });
+  return json({ ok: true });
+});
+
+route("GET", "/api/v1/patients/:id/summaries/:summaryId/pdf", ({ user, params, req }) => {
+  if (!user) return fail("Not signed in.", 401);
+  const id = Number(params.id);
+  const summaryId = Number(params.summaryId);
+  const access = canAccessPatient(user, id);
+  if (!access.ok) return fail(access.error, access.status);
+  const row = db.query("SELECT * FROM patient_summaries WHERE id = ? AND patient_id = ?").get(summaryId, id);
+  if (!row) return fail("Summary not found.", 404);
+  const patient = shapePatient(db.query("SELECT * FROM patients WHERE id = ?").get(id));
+  let content = {};
+  try { content = JSON.parse(row.content_json); } catch { content = {}; }
+  const pdf = buildSummaryPdf(patient, row, content);
+  logAudit({ user, action: "summary_exported", entity: "patient", entityId: id, details: `Exported healthcare summary version ${row.version} as PDF.`, ip: clientIp(req) });
+  return new Response(pdf, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="healthcare-summary-${id}-v${row.version}.pdf"`,
+      "Cache-Control": "no-store",
+    },
+  });
+});
+
+
 route("PATCH", "/api/v1/patients/:id", async ({ req, user, params }) => {
   if (!user) return fail("Not signed in.", 401);
   const id = Number(params.id);
@@ -1214,6 +1502,7 @@ route("POST", "/api/v1/records", async ({ req, user }) => {
   const id = db.prepare("INSERT INTO records (patient_id, doctor_id, title, visit_date, diagnosis, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run(patientId, user.id, title, visit_date, diagnosis, notes, nowIso(), nowIso()).lastInsertRowid;
   logAudit({ user, action: "record_created", entity: "record", entityId: id, details: `Added record "${title}".`, ip: clientIp(req) });
+  markSummariesStale(patientId);
   return json({ record: db.query("SELECT * FROM records WHERE id = ?").get(id) }, 201);
 });
 
@@ -1236,6 +1525,7 @@ route("PATCH", "/api/v1/records/:id", async ({ req, user, params }) => {
   db.prepare("UPDATE records SET title = ?, visit_date = ?, diagnosis = ?, notes = ?, updated_at = ? WHERE id = ?")
     .run(title, visit_date, diagnosis, notes, nowIso(), id);
   logAudit({ user, action: "record_updated", entity: "record", entityId: id, details: `Updated record "${title}".`, ip: clientIp(req) });
+  markSummariesStale(rec.patient_id);
   return json({ record: db.query("SELECT * FROM records WHERE id = ?").get(id) });
 });
 
@@ -1250,6 +1540,7 @@ route("DELETE", "/api/v1/records/:id", ({ req, user, params }) => {
   if (!hasConsent(rec.patient_id, "care_sharing")) return fail("This patient has withdrawn consent to share their record with the care team.", 403);
   db.prepare("DELETE FROM records WHERE id = ?").run(id);
   logAudit({ user, action: "record_deleted", entity: "record", entityId: id, details: `Deleted record "${rec.title}".`, ip: clientIp(req) });
+  markSummariesStale(rec.patient_id);
   return json({ ok: true });
 });
 
@@ -1336,6 +1627,7 @@ route("POST", "/api/v1/documents", async ({ req, user }) => {
     details: `Uploaded "${title}" (${docType}) for verification.${enc.encrypted ? " Stored encrypted." : ""}`,
     ip: clientIp(req),
   });
+  markSummariesStale(patientId);
   return json({ document: db.query(docSelect + " WHERE d.id = ?").get(id) }, 201);
 });
 
@@ -1425,6 +1717,7 @@ route("POST", "/api/v1/documents/:id/review", async ({ req, user, params }) => {
   db.prepare("UPDATE documents SET status = ?, reviewer_id = ?, review_notes = ?, reviewed_at = ? WHERE id = ?")
     .run(decision, user.id, notes, nowIso(), id);
   logAudit({ user, action: "document_reviewed", entity: "document", entityId: id, details: `${decision === "approved" ? "Approved" : "Rejected"} "${doc.title}".`, ip: clientIp(req) });
+  markSummariesStale(doc.patient_id);
   return json({ document: db.query(docSelect + " WHERE d.id = ?").get(id) });
 });
 
@@ -1440,6 +1733,7 @@ route("DELETE", "/api/v1/documents/:id", ({ req, user, params }) => {
   if (doc.status !== "pending") return fail("Only documents that are still pending can be removed.", 409);
   db.prepare("DELETE FROM documents WHERE id = ?").run(id);
   logAudit({ user, action: "document_deleted", entity: "document", entityId: id, details: `Removed pending document "${doc.title}".`, ip: clientIp(req) });
+  markSummariesStale(doc.patient_id);
   return json({ ok: true });
 });
 
