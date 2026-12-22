@@ -1220,7 +1220,7 @@ route("DELETE", "/api/v1/records/:id", ({ req, user, params }) => {
 /* --------------------------- DOCUMENTS ---------------------------- */
 const docSelect = `
   SELECT d.id, d.patient_id, d.record_id, d.uploaded_by, d.title, d.doc_type, d.file_name, d.mime, d.size, d.status,
-         d.reviewer_id, d.review_notes, d.reviewed_at, d.created_at,
+         d.sensitivity, d.reviewer_id, d.review_notes, d.reviewed_at, d.created_at,
          p.full_name AS patient_name, r.title AS record_title,
          u.name AS uploader_name, rv.name AS reviewer_name
   FROM documents d
@@ -1232,8 +1232,11 @@ const docSelect = `
 
 route("GET", "/api/v1/documents", ({ user }) => {
   if (!user) return fail("Not signed in.", 401);
-  if (user.role === "reviewer" || user.role === "admin") {
+  if (user.role === "admin") {
     return json({ documents: db.query(docSelect + " ORDER BY d.created_at DESC").all() });
+  }
+  if (user.role === "reviewer") {
+    return json({ documents: db.query(docSelect + " WHERE (d.sensitivity IS NULL OR LOWER(d.sensitivity) != 'high') ORDER BY d.created_at DESC").all() });
   }
   if (user.role === "doctor") {
     const rows = db.query(
@@ -1245,7 +1248,7 @@ route("GET", "/api/v1/documents", ({ user }) => {
   }
   const p = db.query("SELECT id FROM patients WHERE user_id = ?").get(user.id);
   if (!p) return json({ documents: [] });
-  return json({ documents: db.query(docSelect + " WHERE d.patient_id = ? ORDER BY d.created_at DESC").all(p.id) });
+  return json({ documents: db.query(docSelect + " WHERE d.patient_id = ? AND (d.sensitivity IS NULL OR LOWER(d.sensitivity) != 'high') ORDER BY d.created_at DESC").all(p.id) });
 });
 
 route("POST", "/api/v1/documents", async ({ req, user }) => {
@@ -1306,11 +1309,23 @@ route("GET", "/api/v1/documents/:id/download", ({ user, params, url, req }) => {
   const doc = db.query("SELECT d.*, p.full_name AS patient_name FROM documents d JOIN patients p ON p.id = d.patient_id WHERE d.id = ?").get(id);
   if (!doc) return fail("Document not found.", 404);
 
+  const restricted = String(doc.sensitivity || "").toLowerCase() === "high";
+  if (restricted && (user.role === "reviewer" || user.role === "patient")) {
+    logAudit({ user, action: "document_access_denied", entity: "document", entityId: id, details: `Denied access to restricted document "${doc.title}".`, ip: clientIp(req) });
+    return fail("You do not have permission to access this restricted document.", 403);
+  }
+
   let allowed = false;
   if (user.role === "reviewer") allowed = true;
   else if (user.role === "doctor") {
-    if (!isDoctorAssigned(doc.patient_id, user.id)) return fail("You do not have permission to download this document.", 403);
-    if (!hasConsent(doc.patient_id, "care_sharing")) return fail("This patient has withdrawn consent to share their record with the care team.", 403);
+    if (!isDoctorAssigned(doc.patient_id, user.id)) {
+      if (restricted) logAudit({ user, action: "document_access_denied", entity: "document", entityId: id, details: `Denied access to restricted document "${doc.title}".`, ip: clientIp(req) });
+      return fail("You do not have permission to download this document.", 403);
+    }
+    if (!hasConsent(doc.patient_id, "care_sharing")) {
+      if (restricted) logAudit({ user, action: "document_access_denied", entity: "document", entityId: id, details: `Denied access to restricted document "${doc.title}".`, ip: clientIp(req) });
+      return fail("This patient has withdrawn consent to share their record with the care team.", 403);
+    }
     allowed = true;
   } else if (user.role === "patient") allowed = patientOwnedBy(doc.patient_id, user.id);
   if (!allowed) return fail("You do not have permission to download this document.", 403);
@@ -1361,6 +1376,10 @@ route("POST", "/api/v1/documents/:id/review", async ({ req, user, params }) => {
   const id = Number(params.id);
   const doc = db.query("SELECT * FROM documents WHERE id = ?").get(id);
   if (!doc) return fail("Document not found.", 404);
+  if (String(doc.sensitivity || "").toLowerCase() === "high") {
+    logAudit({ user, action: "document_access_denied", entity: "document", entityId: id, details: `Denied review of restricted document "${doc.title}".`, ip: clientIp(req) });
+    return fail("You do not have permission to review this restricted document.", 403);
+  }
   if (doc.status !== "pending") return fail("This document has already been reviewed.", 409);
   const body = await readJson(req);
   const decision = String(body.decision || "");

@@ -390,6 +390,8 @@ export async function seedIfEmpty() {
   db.prepare("UPDATE patients SET guardian_name = ?, guardian_relation = ?, guardian_contact = ? WHERE id = ?").run("Sujata Das", "Mother", "+91 98450 12345", p3);
   const p4 = insertPatient.run("Meera Krishnan", "1965-11-05", "Female", "AB+", "+91 98450 13579", "22, Hill Side, Bengaluru", "Vikram Krishnan · +91 98450 24680", null, adminId, daysAgo(12)).lastInsertRowid;
   for (const pid of [p1, p2, p3, p4]) ensureConsentDefaults(pid, adminId, now.toISOString(), { source: "demo_seed", actorName: "Ananya Sharma" });
+  // One patient withdraws care-sharing consent to demonstrate privacy controls.
+  recordConsentChange({ patientId: p1, type: "care_sharing", granted: false, userId: patUser1, actorName: "Arjun Verma", source: "patient_portal", reason: "Withdrew consent to share records with the care team.", at: daysAgo(5) });
 
   const assign = db.prepare("INSERT INTO patient_doctors (patient_id, doctor_id) VALUES (?, ?)");
   assign.run(p1, doc1);
@@ -416,46 +418,58 @@ export async function seedIfEmpty() {
   );
   const addPdf = (opts) => {
     const buf = makePdf(opts.title, opts.lines);
-    insertDoc.run(
+    const res = insertDoc.run(
       opts.patient_id, opts.record_id ?? null, opts.uploaded_by, opts.title, opts.doc_type,
       opts.file_name, "application/pdf", buf.length, buf, opts.status,
       opts.reviewer_id ?? null, opts.review_notes ?? "", opts.reviewed_at ?? null, opts.created_at
     );
+    return res.lastInsertRowid;
   };
-  addPdf({
+  const docBp = addPdf({
     patient_id: p1, record_id: r1, uploaded_by: doc1, title: "Blood pressure log — November", doc_type: "Lab Report",
     file_name: "bp-log-november.pdf", status: "approved", reviewer_id: reviewerId,
     review_notes: "Readings are complete and match the consultation note.", reviewed_at: daysAgo(20), created_at: daysAgo(21),
     lines: ["Patient: Arjun Verma", "Record: Cardiology follow-up (2026-11-28)", "Values: 128/82, 126/80, 130/84 (mmHg)", "Verified against consultation entry."],
   });
-  addPdf({
+  const docEcg = addPdf({
     patient_id: p1, record_id: r2, uploaded_by: doc1, title: "Resting ECG report", doc_type: "Imaging",
     file_name: "resting-ecg.pdf", status: "approved", reviewer_id: reviewerId,
     review_notes: "Report is signed and dated correctly.", reviewed_at: daysAgo(52), created_at: daysAgo(54),
     lines: ["Patient: Arjun Verma", "Study: Resting ECG — 2026-10-15", "Impression: Normal sinus rhythm.", "Reviewer: Verified."],
   });
-  addPdf({
+  const docStress = addPdf({
     patient_id: p2, record_id: r4, uploaded_by: doc1, title: "Stress test referral", doc_type: "Prescription",
     file_name: "stress-test-referral.pdf", status: "pending", created_at: daysAgo(2),
     lines: ["Patient: Sunita Iyer", "Referred by: Dr. Rajesh Mehta (Cardiology)", "Test: Treadmill stress test", "Reason: Chest tightness on exertion."],
   });
-  addPdf({
+  const docHba1c = addPdf({
     patient_id: p2, record_id: r3, uploaded_by: doc2, title: "HbA1c lab report — December", doc_type: "Lab Report",
     file_name: "hba1c-dec.pdf", status: "approved", reviewer_id: reviewerId,
     review_notes: "Lab values legible and consistent with the note.", reviewed_at: daysAgo(15), created_at: daysAgo(16),
     lines: ["Patient: Sunita Iyer", "Test: HbA1c", "Result: 6.9%", "Reference range: below 7.0% for treated diabetes."],
   });
-  addPdf({
+  const docFever = addPdf({
     patient_id: p3, record_id: r5, uploaded_by: doc2, title: "Fever observation chart", doc_type: "Other",
     file_name: "fever-chart.pdf", status: "rejected", reviewer_id: reviewerId,
     review_notes: "Chart is missing the date and the signature of the attending clinician. Please re-upload.",
     reviewed_at: daysAgo(9), created_at: daysAgo(10),
     lines: ["Patient: Rohan Das", "Observation chart — temperature readings", "Note: Missing date and clinician signature."],
   });
-  addPdf({
+  const docEcho = addPdf({
     patient_id: p4, record_id: r6, uploaded_by: doc1, title: "Echocardiogram report", doc_type: "Imaging",
     file_name: "echo-report.pdf", status: "pending", created_at: daysAgo(1),
     lines: ["Patient: Meera Krishnan", "Study: 2D Echocardiogram — 2026-12-12", "Impression: Mild mitral regurgitation. No change.", "Reported by: Dr. Rajesh Mehta."],
+  });
+  const docDischarge = addPdf({
+    patient_id: p4, record_id: null, uploaded_by: doc1, title: "Discharge summary — December", doc_type: "Discharge Summary",
+    file_name: "discharge-summary-dec.pdf", status: "pending", created_at: daysAgo(3),
+    lines: ["Patient: Meera Krishnan", "Discharge summary — December", "Advised rest and follow-up in 2 weeks.", "Uploaded for verification."],
+  });
+  const docConsult = addPdf({
+    patient_id: p2, record_id: null, uploaded_by: doc2, title: "Consultation note — follow-up", doc_type: "Consultation Note",
+    file_name: "consultation-note.pdf", status: "rejected", reviewer_id: reviewerId,
+    review_notes: "Note is missing the clinician signature. Please re-upload.", reviewed_at: daysAgo(4), created_at: daysAgo(5),
+    lines: ["Patient: Sunita Iyer", "Consultation note — follow-up", "Plan: continue current treatment.", "Reviewer: signature missing."],
   });
 
   const audit = db.prepare(
@@ -463,9 +477,441 @@ export async function seedIfEmpty() {
      VALUES (?, ?, ?, ?, ?, ?, ?, 'seed', ?)`
   );
   audit.run(adminId, "Ananya Sharma", "admin", "system_seeded", "system", null, "Demo workspace created with sample users, patients, records and documents.", daysAgo(60));
-  audit.run(doc1, "Dr. Rajesh Mehta", "doctor", "document_uploaded", "document", null, "Uploaded 4 sample documents for verification.", daysAgo(21));
-  audit.run(reviewerId, "Kavita Nair", "reviewer", "document_reviewed", "document", null, "Approved blood pressure log — November.", daysAgo(20));
+  audit.run(doc1, "Dr. Rajesh Mehta", "doctor", "record_created", "record", r1, "Created record: Cardiology follow-up for Arjun Verma.", daysAgo(22));
+  audit.run(doc1, "Dr. Rajesh Mehta", "doctor", "document_uploaded", "document", null, "Uploaded 6 sample documents for verification.", daysAgo(21));
+  audit.run(reviewerId, "Kavita Nair", "reviewer", "document_reviewed", "document", docBp, "Approved blood pressure log — November.", daysAgo(20));
+  audit.run(reviewerId, "Kavita Nair", "reviewer", "document_reviewed", "document", docFever, "Rejected fever observation chart — missing signature.", daysAgo(9));
   audit.run(adminId, "Ananya Sharma", "admin", "patient_created", "patient", p4, "Created patient record: Meera Krishnan.", daysAgo(12));
+  audit.run(patUser1, "Arjun Verma", "patient", "consent_updated", "patient", p1, "Withdrew care-sharing consent.", daysAgo(5));
+
+  // Access history: doctor record views and document downloads.
+  const insAccess = db.prepare(
+    `INSERT INTO access_events (patient_id, user_id, actor_name, actor_role, action, entity, entity_id, details, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  insAccess.run(p1, doc1, "Dr. Rajesh Mehta", "doctor", "viewed_record", "patient", p1, "Opened Arjun Verma's health record.", daysAgo(25));
+  insAccess.run(p2, doc1, "Dr. Rajesh Mehta", "doctor", "viewed_record", "patient", p2, "Opened Sunita Iyer's health record.", daysAgo(20));
+  insAccess.run(p1, doc1, "Dr. Rajesh Mehta", "doctor", "accessed_document", "document", docBp, 'Downloaded "Blood pressure log — November" for Arjun Verma.', daysAgo(24));
+  insAccess.run(p3, doc2, "Dr. Priya Rao", "doctor", "viewed_record", "patient", p3, "Opened Rohan Das's health record.", daysAgo(15));
+  insAccess.run(p4, doc2, "Dr. Priya Rao", "doctor", "accessed_document", "document", docEcho, 'Previewed "Echocardiogram report" for Meera Krishnan.', daysAgo(7));
+  insAccess.run(p2, reviewerId, "Kavita Nair", "reviewer", "accessed_document", "document", docStress, 'Previewed "Stress test referral" for Sunita Iyer.', daysAgo(3));
+  insAccess.run(p1, patUser1, "Arjun Verma", "patient", "data_exported", "patient", p1, "Patient exported a copy of their own health record data.", daysAgo(2));
+
+  // Patient data requests: correction, erasure, export.
+  const insReq = db.prepare(
+    `INSERT INTO data_requests (patient_id, requested_by, request_type, target, description, status, resolution, handled_by, handled_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  insReq.run(p1, patUser1, "correction", "Blood pressure medication", "Please correct the dosage note in the cardiology follow-up record.", "open", "", null, null, daysAgo(4), daysAgo(4));
+  insReq.run(p2, patUser2, "erasure", "Old lab report", "Request removal of the outdated HbA1c report from December.", "in_review", "", adminId, null, daysAgo(6), daysAgo(3));
+  insReq.run(p2, patUser2, "export", "Full record export", "Request a full copy of my health record.", "approved", "Export prepared and shared with the patient.", adminId, daysAgo(1), daysAgo(8), daysAgo(1));
+  audit.run(patUser1, "Arjun Verma", "patient", "data_request_created", "patient", p1, "Raised a data correction request (#1).", daysAgo(4));
+  audit.run(adminId, "Ananya Sharma", "admin", "data_request_updated", "patient", p2, "Data request #3 marked approved.", daysAgo(1));
+
+  // AI activity metadata (no raw medical text or prompts).
+  const insAi = db.prepare(
+    `INSERT INTO ai_activity_logs (user_id, actor_name, actor_role, feature, status, model, prompt_tokens, output_tokens, total_tokens, details, created_at, activity_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  insAi.run(adminId, "Ananya Sharma", "admin", "analytics", "success", "gemini-2.0-flash", 120, 80, 200, "range=30d, patients=4", daysAgo(1), null);
+  insAi.run(adminId, "Ananya Sharma", "admin", "history", "success", "gemini-2.0-flash", 60, 40, 100, "rows=8", daysAgo(1), null);
+  insAi.run(doc1, "Dr. Rajesh Mehta", "doctor", "document_intelligence", "success", "gemini-2.0-flash", 300, 150, 450, "mime=application/pdf, pages=2", daysAgo(20), null);
+  insAi.run(doc1, "Dr. Rajesh Mehta", "doctor", "document_intelligence", "error", "gemini-2.0-flash", 200, 0, 200, "error=empty_text", daysAgo(19), null);
+  insAi.run(doc1, "Dr. Rajesh Mehta", "doctor", "patient_summary", "success", "gemini-2.0-flash", 250, 120, 370, "patient_id=" + p2, daysAgo(18), null);
+  insAi.run(doc1, "Dr. Rajesh Mehta", "doctor", "assistant", "success", "gemini-2.0-flash", 180, 90, 270, "role=doctor", daysAgo(17), null);
+  insAi.run(doc2, "Dr. Priya Rao", "doctor", "patient_summary", "success", "gemini-2.0-flash", 260, 130, 390, "patient_id=" + p3, daysAgo(14), null);
+  insAi.run(doc2, "Dr. Priya Rao", "doctor", "smart_search", "success", "gemini-2.0-flash", 100, 60, 160, "query=lab reports", daysAgo(13), null);
+  insAi.run(patUser1, "Arjun Verma", "patient", "assistant", "success", "gemini-2.0-flash", 90, 50, 140, "role=patient", daysAgo(4), null);
+  insAi.run(reviewerId, "Kavita Nair", "reviewer", "document_intelligence", "success", "gemini-2.0-flash", 220, 110, 330, "mime=application/pdf", daysAgo(8), null);
+
+  /* ---------------------------------------------------------------- */
+  /* Five-hospital showcase case (DEMONSTRATION DATA)                   */
+  /* ---------------------------------------------------------------- */
+  // Fictional 68-year-old patient with diabetes and heart disease, seen
+  // across five invented hospitals. All content below is demonstration
+  // data only and is clearly labelled as such.
+  const showPatient = insertPatient.run(
+    "Ramesh Kulkarni", "1958-04-12", "Male", "O+", "+91 98450 10101",
+    "15, Showcase Lane, Bengaluru (DEMONSTRATION DATA)", "Lakshmi Kulkarni · +91 98450 20202", null, adminId, daysAgo(180)
+  ).lastInsertRowid;
+  ensureConsentDefaults(showPatient, adminId, now.toISOString(), { source: "demo_seed", actorName: "Ananya Sharma" });
+  assign.run(showPatient, doc1);
+  assign.run(showPatient, doc2);
+
+  const H1 = "Lakeview Heart Centre";
+  const H2 = "Greenfield Diabetes Clinic";
+  const H3 = "Riverside General Hospital";
+  const H4 = "Hilltop Multispecialty";
+  const H5 = "Coastal Cardiac Institute";
+
+  const rS1 = insertRecord.run(showPatient, doc1, "Cardiology consultation — initial", "2025-03-10", "Coronary artery disease — suspected", "Initial cardiology evaluation. ECG and echocardiogram ordered. (DEMONSTRATION DATA)", daysAgo(652), daysAgo(652)).lastInsertRowid;
+  const rS2 = insertRecord.run(showPatient, doc2, "Diabetes diagnosis — baseline", "2025-04-15", "Type 2 diabetes mellitus — newly diagnosed", "Baseline HbA1c 7.2%. Started metformin 500mg twice daily. (DEMONSTRATION DATA)", daysAgo(616), daysAgo(616)).lastInsertRowid;
+  const rS3 = insertRecord.run(showPatient, doc2, "Hypertension follow-up", "2025-06-20", "Hypertension — controlled", "Blood pressure 138/86 mmHg. Continue lisinopril. (DEMONSTRATION DATA)", daysAgo(550), daysAgo(550)).lastInsertRowid;
+  const rS4 = insertRecord.run(showPatient, doc1, "Medication review", "2025-09-05", "Medication adjustment", "Added aspirin 75mg once daily. Reviewed for interactions. (DEMONSTRATION DATA)", daysAgo(473), daysAgo(473)).lastInsertRowid;
+  const rS5 = insertRecord.run(showPatient, doc1, "Stress test evaluation", "2025-11-12", "Exertional chest pain — evaluation", "Treadmill stress test scheduled and reported. (DEMONSTRATION DATA)", daysAgo(405), daysAgo(405)).lastInsertRowid;
+  const rS6 = insertRecord.run(showPatient, doc2, "Diabetes follow-up", "2026-01-18", "Type 2 diabetes — suboptimal control", "HbA1c 7.8% — rising trend. Adjusted metformin dose. (DEMONSTRATION DATA)", daysAgo(338), daysAgo(338)).lastInsertRowid;
+  const rS7 = insertRecord.run(showPatient, doc1, "Medication interaction review", "2026-03-22", "Potential drug interaction flagged", "Review of metformin with newly added prescription. (DEMONSTRATION DATA)", daysAgo(275), daysAgo(275)).lastInsertRowid;
+  const rS8 = insertRecord.run(showPatient, doc1, "Echocardiogram follow-up", "2026-05-30", "Mild left ventricular dysfunction", "Ejection fraction 48%. (DEMONSTRATION DATA)", daysAgo(206), daysAgo(206)).lastInsertRowid;
+  const rS9 = insertRecord.run(showPatient, doc1, "Acute chest pain — observed", "2026-08-14", "Chest pain — observed and discharged", "Admitted for observation, discharged stable. (DEMONSTRATION DATA)", daysAgo(130), daysAgo(130)).lastInsertRowid;
+  const rS10 = insertRecord.run(showPatient, doc2, "Combined follow-up", "2026-10-05", "Combined diabetes and cardiac follow-up", "HbA1c 9.1% — poor control. Medication review. (DEMONSTRATION DATA)", daysAgo(78), daysAgo(78)).lastInsertRowid;
+
+  // Helper that inserts a document and rewrites its PDF content with the real id.
+  const addShowcaseDoc = (spec) => {
+    const placeholder = spec.lines.map((l) => l.replace("{DOCID}", "PENDING"));
+    const buf = makePdf(spec.title, placeholder);
+    const res = insertDoc.run(
+      spec.patient_id, spec.record_id ?? null, spec.uploaded_by, spec.title, spec.doc_type,
+      spec.file_name, "application/pdf", buf.length, buf, spec.status,
+      spec.reviewer_id ?? null, spec.review_notes ?? "", spec.reviewed_at ?? null, spec.created_at
+    );
+    const id = res.lastInsertRowid;
+    const finalLines = spec.lines.map((l) => l.replace("{DOCID}", id));
+    const finalBuf = makePdf(spec.title, finalLines);
+    db.prepare("UPDATE documents SET content = ?, size = ? WHERE id = ?").run(finalBuf, finalBuf.length, id);
+    return id;
+  };
+
+  const docS1 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS1, uploaded_by: doc1, title: "Cardiology consultation note — " + H1,
+    doc_type: "Consultation Note", file_name: "showcase-01.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "Consultation note is complete and signed. (DEMONSTRATION DATA)", reviewed_at: daysAgo(640), created_at: daysAgo(650),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2025-03-10",
+      "Hospital: " + H1,
+      "Attending: Dr. Rajesh Mehta (Cardiology)",
+      "Diagnosis: Coronary artery disease — suspected.",
+      "ExtractedFact[verified]: Diagnosis = coronary artery disease (source: page 1, clinician assessment).",
+      "ExtractedFact[unverified]: Family history of myocardial infarction (source: page 1, patient-reported, not confirmed).",
+    ],
+  });
+  const docS2 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS1, uploaded_by: doc1, title: "Resting ECG report — " + H1,
+    doc_type: "Imaging", file_name: "showcase-02.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "ECG report signed and dated. (DEMONSTRATION DATA)", reviewed_at: daysAgo(638), created_at: daysAgo(648),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2025-03-10",
+      "Hospital: " + H1,
+      "Study: Resting ECG",
+      "Impression: Sinus rhythm with nonspecific ST-T changes.",
+      "ExtractedFact[verified]: Rhythm = sinus rhythm (source: page 1, ECG tracing).",
+      "ExtractedFact[verified]: ST-T changes = nonspecific (source: page 1, cardiologist interpretation).",
+    ],
+  });
+  const docS3 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS2, uploaded_by: doc2, title: "HbA1c lab report — baseline — " + H2,
+    doc_type: "Lab Report", file_name: "showcase-03.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "Lab values legible. (DEMONSTRATION DATA)", reviewed_at: daysAgo(600), created_at: daysAgo(614),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2025-04-15",
+      "Hospital: " + H2,
+      "Test: HbA1c",
+      "Result: 7.2%",
+      "Reference: below 7.0% for treated diabetes.",
+      "ExtractedFact[verified]: HbA1c = 7.2% (source: page 1, lab table).",
+    ],
+  });
+  const docS4 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS2, uploaded_by: doc2, title: "Prescription — metformin (undated) — " + H2,
+    doc_type: "Prescription", file_name: "showcase-04.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "Prescription accepted; date missing on source document. (DEMONSTRATION DATA)", reviewed_at: daysAgo(610), created_at: daysAgo(613),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: not specified (undated prescription — demonstration scenario)",
+      "Hospital: " + H2,
+      "Medication: Metformin 500mg, twice daily.",
+      "ExtractedFact[unverified]: Dosage timing (source: page 1, handwritten, low confidence).",
+    ],
+  });
+  const docS5 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS3, uploaded_by: doc2, title: "Blood pressure log — " + H3,
+    doc_type: "Lab Report", file_name: "showcase-05.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "Readings complete. (DEMONSTRATION DATA)", reviewed_at: daysAgo(540), created_at: daysAgo(548),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2025-06-20",
+      "Hospital: " + H3,
+      "Readings: 138/86, 140/88, 136/84 mmHg.",
+      "ExtractedFact[verified]: Systolic range 136-140 mmHg (source: page 1, log table).",
+    ],
+  });
+  const docS6 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS3, uploaded_by: doc2, title: "Lipid profile — " + H3,
+    doc_type: "Lab Report", file_name: "showcase-06.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "Lipids reviewed. (DEMONSTRATION DATA)", reviewed_at: daysAgo(538), created_at: daysAgo(546),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2025-06-20",
+      "Hospital: " + H3,
+      "Total cholesterol: 212 mg/dL (high). LDL: 138 mg/dL (high). HDL: 42 mg/dL.",
+      "ExtractedFact[verified]: LDL = 138 mg/dL (source: page 1, lab table).",
+      "ExtractedFact[unverified]: Diet adherence (source: page 2, patient-reported).",
+    ],
+  });
+  const docS7 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS4, uploaded_by: doc1, title: "Medication adjustment note — " + H4,
+    doc_type: "Consultation Note", file_name: "showcase-07.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "Medication changes documented. (DEMONSTRATION DATA)", reviewed_at: daysAgo(460), created_at: daysAgo(470),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2025-09-05",
+      "Hospital: " + H4,
+      "Change: Added aspirin 75mg once daily.",
+      "Potential interaction note: aspirin with existing regimen — monitor.",
+      "ExtractedFact[verified]: Aspirin 75mg OD added (source: page 1, prescription).",
+      "ExtractedFact[unverified]: Bleeding risk assessment (source: page 1, clinician note, not scored).",
+    ],
+  });
+  const docS8 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS5, uploaded_by: doc1, title: "Treadmill stress test report — " + H5,
+    doc_type: "Imaging", file_name: "showcase-08.pdf", status: "pending", created_at: daysAgo(400),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2025-11-12",
+      "Hospital: " + H5,
+      "Test: Treadmill stress test.",
+      "Result: Negative for ischemia at target heart rate.",
+      "ExtractedFact[unverified]: Exercise tolerance (source: page 1, test report, pending verification).",
+    ],
+  });
+  const docS9 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS6, uploaded_by: doc2, title: "HbA1c lab report — repeat — " + H1,
+    doc_type: "Lab Report", file_name: "showcase-09.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "HbA1c trend reviewed. (DEMONSTRATION DATA)", reviewed_at: daysAgo(320), created_at: daysAgo(335),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2026-01-18",
+      "Hospital: " + H1,
+      "Test: HbA1c",
+      "Result: 7.8%",
+      "Reference: below 7.0% for treated diabetes.",
+      "ExtractedFact[verified]: HbA1c = 7.8% (source: page 1, lab table).",
+      "Trend: rising (7.2% -> 7.8%).",
+    ],
+  });
+  const docS10 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS2, uploaded_by: doc2, title: "Allergy declaration (penicillin) — " + H2,
+    doc_type: "Consultation Note", file_name: "showcase-10.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "Allergy recorded as patient-reported. (DEMONSTRATION DATA)", reviewed_at: daysAgo(600), created_at: daysAgo(612),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2025-04-15",
+      "Hospital: " + H2,
+      "Allergy: Penicillin (patient-reported).",
+      "ExtractedFact[unverified]: Penicillin allergy (source: page 1, patient-reported, not confirmed).",
+      "Scenario: conflicting allergy information.",
+    ],
+  });
+  const docS11 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS4, uploaded_by: doc1, title: "Allergy declaration (none) — " + H4,
+    doc_type: "Consultation Note", file_name: "showcase-11.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "Allergy status verified by clinician. (DEMONSTRATION DATA)", reviewed_at: daysAgo(455), created_at: daysAgo(468),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2025-09-05",
+      "Hospital: " + H4,
+      "Allergies: No known drug allergies.",
+      "ExtractedFact[verified]: No known drug allergies (source: page 1, clinician-verified).",
+      "Scenario: conflicting allergy information.",
+    ],
+  });
+  const docS12 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS7, uploaded_by: doc1, title: "Medication interaction review — " + H2,
+    doc_type: "Consultation Note", file_name: "showcase-12.pdf", status: "pending", created_at: daysAgo(270),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2026-03-22",
+      "Hospital: " + H2,
+      "Potential interaction: metformin with newly added prescription.",
+      "Recommendation: monitor renal function and glucose.",
+      "ExtractedFact[unverified]: Interaction severity (source: page 1, clinical judgement, pending verification).",
+      "Scenario: potential medication interaction.",
+    ],
+  });
+  const docS13 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS8, uploaded_by: doc1, title: "Echocardiogram report — " + H3,
+    doc_type: "Imaging", file_name: "showcase-13.pdf", status: "pending", created_at: daysAgo(200),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2026-05-30",
+      "Hospital: " + H3,
+      "Study: 2D Echocardiogram.",
+      "Impression: Mild left ventricular dysfunction. Ejection fraction 48%.",
+      "ExtractedFact[verified]: Ejection fraction = 48% (source: page 1, echo report).",
+    ],
+  });
+  const docS14 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS9, uploaded_by: doc1, title: "Discharge summary — " + H4,
+    doc_type: "Discharge Summary", file_name: "showcase-14.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "Discharge summary complete. (DEMONSTRATION DATA)", reviewed_at: daysAgo(120), created_at: daysAgo(128),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2026-08-14",
+      "Hospital: " + H4,
+      "Admission: acute chest pain; observed and discharged stable.",
+      "ExtractedFact[verified]: Discharge status = stable (source: page 1, discharge note).",
+    ],
+  });
+  const docS15 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS10, uploaded_by: doc2, title: "Sensitive document — mental health screening (restricted) — " + H5,
+    doc_type: "Consultation Note", file_name: "showcase-15.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "Restricted access: treating clinician only. (DEMONSTRATION DATA)", reviewed_at: daysAgo(70), created_at: daysAgo(76),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2026-10-05",
+      "Hospital: " + H5,
+      "Sensitivity: HIGH — restricted access.",
+      "Visibility: assigned doctor and admin only; reviewer limited; patient self-access excluded. (DEMONSTRATION DATA)",
+      "ExtractedFact[unverified]: Mood screening result (source: page 1, questionnaire, not scored).",
+      "Scenario: sensitive medical document with restricted access.",
+    ],
+  });
+  db.prepare("UPDATE documents SET sensitivity = 'high' WHERE id = ?").run(docS15);
+  const docS16 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS10, uploaded_by: doc2, title: "HbA1c lab report — latest — " + H5,
+    doc_type: "Lab Report", file_name: "showcase-16.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "HbA1c worsening trend noted. (DEMONSTRATION DATA)", reviewed_at: daysAgo(60), created_at: daysAgo(75),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2026-10-05",
+      "Hospital: " + H5,
+      "Test: HbA1c",
+      "Result: 9.1%",
+      "Reference: below 7.0% for treated diabetes.",
+      "ExtractedFact[verified]: HbA1c = 9.1% (source: page 1, lab table).",
+      "Trend: rising (7.2% -> 7.8% -> 9.1%).",
+      "Scenario: repeated HbA1c tests with abnormal trend.",
+    ],
+  });
+  const docS17 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS10, uploaded_by: doc2, title: "Prescription — updated regimen — " + H5,
+    doc_type: "Prescription", file_name: "showcase-17.pdf", status: "pending", created_at: daysAgo(70),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2026-10-05",
+      "Hospital: " + H5,
+      "Medication: Metformin 1000mg twice daily; added glipizide 5mg.",
+      "ExtractedFact[unverified]: Glipizide addition (source: page 1, handwritten, pending verification).",
+    ],
+  });
+  const docS18 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS1, uploaded_by: doc1, title: "Renal function panel — " + H1,
+    doc_type: "Lab Report", file_name: "showcase-18.pdf", status: "approved", reviewer_id: reviewerId,
+    review_notes: "Renal function acceptable. (DEMONSTRATION DATA)", reviewed_at: daysAgo(620), created_at: daysAgo(630),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2025-03-10",
+      "Hospital: " + H1,
+      "Creatinine: 1.1 mg/dL. eGFR: 62 mL/min.",
+      "ExtractedFact[verified]: Creatinine = 1.1 mg/dL (source: page 1, lab table).",
+    ],
+  });
+  const docS19 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS9, uploaded_by: doc1, title: "Consultation note — follow-up (rejected) — " + H4,
+    doc_type: "Consultation Note", file_name: "showcase-19.pdf", status: "rejected", reviewer_id: reviewerId,
+    review_notes: "Note is missing the clinician signature. Please re-upload. (DEMONSTRATION DATA)", reviewed_at: daysAgo(125), created_at: daysAgo(129),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2026-08-14",
+      "Hospital: " + H4,
+      "Plan: continue current treatment and review medications.",
+      "Reviewer: signature missing.",
+    ],
+  });
+  const docS20 = addShowcaseDoc({
+    patient_id: showPatient, record_id: rS8, uploaded_by: doc1, title: "Chest X-ray — " + H3,
+    doc_type: "Imaging", file_name: "showcase-20.pdf", status: "pending", created_at: daysAgo(195),
+    lines: [
+      "DEMONSTRATION DATA — fictional record, not a real patient.",
+      "Patient: Ramesh Kulkarni (age 68) [showcase case]",
+      "Document ID: {DOCID}",
+      "Page: 1",
+      "Date: 2026-05-30",
+      "Hospital: " + H3,
+      "Study: Chest X-ray.",
+      "Impression: No acute cardiopulmonary abnormality.",
+      "ExtractedFact[unverified]: Cardiomegaly assessment (source: page 1, radiology report, pending verification).",
+    ],
+  });
+
+  // Access events for the showcase patient.
+  insAccess.run(showPatient, doc1, "Dr. Rajesh Mehta", "doctor", "viewed_record", "patient", showPatient, "Opened showcase patient health record. (DEMONSTRATION DATA)", daysAgo(300));
+  insAccess.run(showPatient, doc2, "Dr. Priya Rao", "doctor", "viewed_record", "patient", showPatient, "Opened showcase patient health record. (DEMONSTRATION DATA)", daysAgo(250));
+  insAccess.run(showPatient, doc1, "Dr. Rajesh Mehta", "doctor", "accessed_document", "document", docS15, 'Previewed sensitive document for showcase patient (restricted). (DEMONSTRATION DATA)', daysAgo(60));
+  insAccess.run(showPatient, reviewerId, "Kavita Nair", "reviewer", "accessed_document", "document", docS8, 'Previewed stress test report for showcase patient. (DEMONSTRATION DATA)', daysAgo(30));
+
+  // Data request for the showcase patient.
+  insReq.run(showPatient, adminId, "correction", "Medication list", "Please correct the metformin dosage note in the diabetes record. (DEMONSTRATION DATA)", "open", "", null, null, daysAgo(10), daysAgo(10));
+
+  // Audit entries for the showcase case.
+  audit.run(adminId, "Ananya Sharma", "admin", "patient_created", "patient", showPatient, "Created showcase patient record: Ramesh Kulkarni (demonstration data).", daysAgo(180));
+  audit.run(doc1, "Dr. Rajesh Mehta", "doctor", "document_uploaded", "document", docS1, "Uploaded showcase documents for verification. (DEMONSTRATION DATA)", daysAgo(650));
+  audit.run(reviewerId, "Kavita Nair", "reviewer", "document_reviewed", "document", docS3, "Approved HbA1c lab report — baseline (showcase). (DEMONSTRATION DATA)", daysAgo(600));
+  audit.run(reviewerId, "Kavita Nair", "reviewer", "document_reviewed", "document", docS19, "Rejected consultation note — missing signature (showcase). (DEMONSTRATION DATA)", daysAgo(125));
+
+  // AI activity for the showcase case.
+  insAi.run(doc1, "Dr. Rajesh Mehta", "doctor", "document_intelligence", "success", "gemini-2.0-flash", 280, 140, 420, "patient_id=" + showPatient + " (showcase)", daysAgo(300), null);
+  insAi.run(doc1, "Dr. Rajesh Mehta", "doctor", "patient_summary", "success", "gemini-2.0-flash", 260, 130, 390, "patient_id=" + showPatient + " (showcase)", daysAgo(200), null);
+
   ensureAuditChain();
   return "demo";
 }
