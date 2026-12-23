@@ -1,7 +1,12 @@
 FROM oven/bun:1.4-slim
 
 # Install Python for the AI service
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv && rm -rf /var/lib/apt/lists/*
+
+# Debian blocks system-wide pip installs (PEP 668). The venv also provides the
+# `python` command that server.js uses to start the AI service.
+RUN python3 -m venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH
 
 WORKDIR /app
 
@@ -14,7 +19,7 @@ COPY scripts ./scripts
 COPY ai-service ./ai-service
 
 # Install Python dependencies if requirements exist
-RUN if [ -f ai-service/requirements.txt ]; then pip3 install --no-cache-dir -r ai-service/requirements.txt; fi
+RUN if [ -f ai-service/requirements.txt ]; then pip install --no-cache-dir -r ai-service/requirements.txt; fi
 
 RUN mkdir -p /data /backups && chown -R bun:bun /app /data /backups
 
@@ -28,7 +33,6 @@ ENV NODE_ENV=production \
     TRUST_PROXY=1 \
     COOKIE_SECURE=auto
 
-VOLUME ["/data", "/backups"]
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
