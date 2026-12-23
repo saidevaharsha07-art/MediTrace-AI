@@ -1,17 +1,21 @@
 FROM oven/bun:1.4-slim
 
+# Install Python for the AI service
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
-# Application files only. Data, backups, .env and local docs are not baked in.
 COPY package.json ./
 COPY db.js server.js ./
 COPY lib ./lib
 COPY migrations ./migrations
 COPY public ./public
 COPY scripts ./scripts
+COPY ai-service ./ai-service
 
-# Create the persistent folders and hand ownership to the unprivileged user
-# before switching to it, otherwise mkdir in / fails during the build.
+# Install Python dependencies if requirements exist
+RUN if [ -f ai-service/requirements.txt ]; then pip3 install --no-cache-dir -r ai-service/requirements.txt; fi
+
 RUN mkdir -p /data /backups && chown -R bun:bun /app /data /backups
 
 USER bun
