@@ -23,7 +23,10 @@ RUN if [ -f ai-service/requirements.txt ]; then pip install --no-cache-dir -r ai
 
 RUN mkdir -p /data /backups && chown -R bun:bun /app /data /backups
 
-USER bun
+# No USER instruction: the entrypoint starts as root to fix volume ownership,
+# then runs the application as `bun`. Kept root-owned so the app can't edit it.
+COPY --chmod=0755 scripts/docker-entrypoint.sh /usr/local/bin/meditrace-entrypoint
+ENTRYPOINT ["meditrace-entrypoint"]
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
