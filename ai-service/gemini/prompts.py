@@ -50,16 +50,21 @@ def patient_summary_prompt(records_text: str) -> str:
 def healthcare_summary_prompt(context: str) -> str:
     return (
         "Generate a complete, longitudinal healthcare summary for the patient using ONLY the provided authorized records and document text. "
-        "Represent the healthcare journey, not individual document summaries.\n\n"
+        "Represent the complete healthcare journey, not individual document summaries.\n\n"
         "Requirements:\n"
         "- Patient overview with identity, record id, visit counts, first/latest visit, conditions, alerts.\n"
-        "- Chronological visit timeline with all available fields.\n"
-        "- Consolidate medical history, distinguishing documented facts from AI interpretation.\n"
-        "- Medication intelligence: current, historical, discontinued, dosages/frequency, changes, conflicts. Never assume old prescriptions are active.\n"
-        "- Investigation trends only when sufficient comparable evidence exists; identify missing results.\n"
+        "- Chronological hospital visit timeline. For each visit capture hospital name, location, department, treating doctor, visit date/time, reason for visit, symptoms, findings, diagnosis, admission and discharge details, treatments, procedures, investigations, medications, and follow-up.\n"
+        "- Combine information across multiple documents. Organize events by date. Preserve the relationship between visits and their source documents. Do not combine unrelated visits.\n"
+        "- Admission and discharge: record admission date/time, reason, ward, discharge date/time, discharge condition, instructions, and follow-up. If a time is not documented, leave it null. Do not invent times.\n"
+        "- Comprehensive medication history: for every medication capture name, generic name, dosage, frequency, route, start date, stop date, duration, prescribing hospital/doctor, reason, and status (ongoing, discontinued, completed, unknown). Track medication changes chronologically. Do not assume a medication was discontinued just because it is absent from a later report. Do not assume a prescription date is the actual start date. Distinguish prescribed, administered, reported, and discontinued. Preserve contradictory records. Never invent dosage, duration, or discontinuation reasons.\n"
+        "- Comprehensive medical history: conditions, diagnoses, hospitalizations, surgical history, family history, allergies and reactions, chronic conditions, important lab results, imaging findings, procedures, clinical observations. Show date and source where available.\n"
+        "- Investigation results and trends only when sufficient comparable evidence exists; identify missing results.\n"
         "- Source traceability: every medical fact must include a SourceRef with document_id, document_name, page (if available), original supporting quotation, visit_date, verification_status.\n"
-        "- Never fabricate medical information or citations.\n"
-        "- Missing and conflicting information lists.\n"
+        "- Never fabricate medical information, hospital visits, diagnoses, medication instructions, admission/discharge times, discontinuation reasons, clinical findings, or follow-up recommendations.\n"
+        "- When information is missing, explicitly use the phrase 'Not documented in the available records.' in missing_information.\n"
+        "- Highlight conflicting information. Identify missing information.\n"
+        "- Distinguish documented facts from AI interpretation in clinical_summary.\n"
+        "- Avoid repetitive information and duplicate entries, but do not remove clinically meaningful repeated events.\n"
         "- AI clinical summary sections A-M.\n\n"
         + sanitize_document_text(context)
     )

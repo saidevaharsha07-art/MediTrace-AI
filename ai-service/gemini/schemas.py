@@ -82,25 +82,46 @@ class SourceRef(BaseModel):
 
 class VisitItem(BaseModel):
     visit_date: str | None = None
-    hospital: str | None = None
+    visit_time: str | None = None
+    hospital_name: str | None = None
+    hospital_location: str | None = None
     department: str | None = None
-    reason: str | None = None
+    treating_doctor: str | None = None
+    reason_for_visit: str | None = None
     symptoms: list[str] = Field(default_factory=list)
     findings: list[str] = Field(default_factory=list)
     diagnosis: str | None = None
     investigations: list[str] = Field(default_factory=list)
     treatment: str | None = None
+    procedures: list[str] = Field(default_factory=list)
     medications: list[str] = Field(default_factory=list)
-    admission_discharge: str | None = None
-    follow_up: str | None = None
+    admission_date: str | None = None
+    admission_time: str | None = None
+    admission_reason: str | None = None
+    ward: str | None = None
+    clinical_observations: list[str] = Field(default_factory=list)
+    discharge_date: str | None = None
+    discharge_time: str | None = None
+    discharge_condition: str | None = None
+    discharge_instructions: list[str] = Field(default_factory=list)
+    follow_up_appointment: str | None = None
+    follow_up_investigations: list[str] = Field(default_factory=list)
     sources: list[SourceRef] = Field(default_factory=list)
 
 
 class MedicationItem(BaseModel):
     name: str
+    generic_name: str | None = None
     dosage: str | None = None
     frequency: str | None = None
-    status: str = "historical"
+    route: str | None = None
+    start_date: str | None = None
+    stop_date: str | None = None
+    duration: str | None = None
+    prescribing_hospital: str | None = None
+    prescribing_doctor: str | None = None
+    reason: str | None = None
+    status: str = "unknown"
     sources: list[SourceRef] = Field(default_factory=list)
 
 
@@ -136,6 +157,8 @@ class InvestigationOverview(BaseModel):
     results: list[str] = Field(default_factory=list)
     trends: list[str] = Field(default_factory=list)
     missing: list[str] = Field(default_factory=list)
+    imaging_findings: list[str] = Field(default_factory=list)
+    procedures: list[str] = Field(default_factory=list)
 
 
 class ClinicalSummarySections(BaseModel):

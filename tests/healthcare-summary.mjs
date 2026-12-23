@@ -181,8 +181,8 @@ try {
   const pdfText = new TextDecoder("latin1").decode(pdfBuf);
   check("pdf contains document name", pdfText.includes("Lab report"));
   check("pdf contains validated page number", pdfText.includes("Page: 3"));
-  check("pdf does not fabricate page for missing", !pdfText.includes("Page: 3") || pdfText.includes("Page: not available"));
-  check("pdf contains not available for missing page", pdfText.includes("Page: not available"));
+  check("pdf does not fabricate page for missing", !pdfText.includes("Page: 3") || pdfText.includes("Page unavailable"));
+  check("pdf contains unavailable for missing page", pdfText.includes("Page unavailable"));
   check("pdf status in own field", pdfText.includes("Status: approved") && pdfText.includes("Status: pending"));
   check("pdf no malformed p. status", !pdfText.includes("p. [approved]") && !pdfText.includes("p. [pending]"));
 

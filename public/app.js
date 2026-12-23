@@ -2366,6 +2366,88 @@ async function renderProfile() {
   });
 }
 
+function summaryToPlainText(content, selected) {
+  if (!content) return "No summary generated yet.";
+  const lines = [];
+  const o = content.patient_overview || {};
+  lines.push("MediTrace Healthcare Summary");
+  lines.push(`Patient: ${o.identity || ""}`);
+  lines.push(`Record ID: ${o.record_id || ""}`);
+  lines.push(`Generated: ${selected?.generated_at || ""}`);
+  lines.push(`Version: ${selected?.version || ""}`);
+  lines.push(`Status: ${selected?.stale ? "Stale" : selected?.status || "unverified"}`);
+  lines.push(`Total visits: ${o.total_visits ?? 0}`);
+  lines.push(`First visit: ${o.first_visit || "Not documented in the available records."}`);
+  lines.push(`Latest visit: ${o.latest_visit || "Not documented in the available records."}`);
+  if ((o.conditions || []).length) lines.push(`Conditions: ${(o.conditions || []).join(", ")}`);
+  if ((o.alerts || []).length) lines.push(`Alerts: ${(o.alerts || []).join(", ")}`);
+  lines.push("");
+  lines.push("Medical history:");
+  for (const x of (content.medical_history?.current_diagnoses || [])) lines.push(`- ${x}`);
+  for (const x of (content.medical_history?.past_diagnoses || [])) lines.push(`- Past: ${x}`);
+  for (const x of (content.medical_history?.chronic_conditions || [])) lines.push(`- Chronic: ${x}`);
+  for (const x of (content.medical_history?.allergies || [])) lines.push(`- Allergy: ${x}`);
+  for (const x of (content.medical_history?.surgical_history || [])) lines.push(`- Surgery: ${x}`);
+  for (const x of (content.medical_history?.hospitalizations || [])) lines.push(`- Hospitalization: ${x}`);
+  lines.push("");
+  lines.push("Medications:");
+  for (const g of ["current", "historical", "discontinued"]) {
+    for (const m of (content.medications?.[g] || [])) {
+      lines.push(`- ${m.name}${m.generic_name ? " (" + m.generic_name + ")" : ""} | ${m.dosage || ""} ${m.frequency || ""}${m.route ? " | route: " + m.route : ""} | status: ${m.status || "unknown"}${m.start_date ? " | start: " + m.start_date : ""}${m.stop_date ? " | stop: " + m.stop_date : ""}`);
+    }
+  }
+  for (const x of (content.medications?.changes || [])) lines.push(`- Change: ${x}`);
+  for (const x of (content.medications?.conflicts || [])) lines.push(`- Conflict: ${x}`);
+  lines.push("");
+  lines.push("Investigations:");
+  for (const x of (content.investigations?.results || [])) lines.push(`- ${x}`);
+  for (const x of (content.investigations?.trends || [])) lines.push(`- Trend: ${x}`);
+  for (const x of (content.investigations?.imaging_findings || [])) lines.push(`- Imaging: ${x}`);
+  for (const x of (content.investigations?.procedures || [])) lines.push(`- Procedure: ${x}`);
+  for (const x of (content.investigations?.missing || [])) lines.push(`- Missing: ${x}`);
+  lines.push("");
+  lines.push("Hospital visit timeline:");
+  for (const v of (content.visit_timeline || [])) {
+    lines.push(`${v.visit_date || "Undated visit"}${v.visit_time ? " " + v.visit_time : ""}`);
+    if (v.hospital_name) lines.push(`  Hospital: ${v.hospital_name}${v.hospital_location ? ", " + v.hospital_location : ""}`);
+    if (v.department) lines.push(`  Department: ${v.department}`);
+    if (v.treating_doctor) lines.push(`  Doctor: ${v.treating_doctor}`);
+    if (v.reason_for_visit || v.reason) lines.push(`  Reason: ${v.reason_for_visit || v.reason}`);
+    for (const s of (v.symptoms || [])) lines.push(`  Symptom: ${s}`);
+    for (const f of (v.findings || [])) lines.push(`  Finding: ${f}`);
+    if (v.diagnosis) lines.push(`  Diagnosis: ${v.diagnosis}`);
+    if (v.admission_date) lines.push(`  Admission: ${v.admission_date}${v.admission_time ? " " + v.admission_time : ""}${v.admission_reason ? " - " + v.admission_reason : ""}${v.ward ? " (" + v.ward + ")" : ""}`);
+    for (const o of (v.clinical_observations || [])) lines.push(`  Observation: ${o}`);
+    if (v.treatment) lines.push(`  Treatment: ${v.treatment}`);
+    for (const p of (v.procedures || [])) lines.push(`  Procedure: ${p}`);
+    for (const i of (v.investigations || [])) lines.push(`  Investigation: ${i}`);
+    for (const m of (v.medications || [])) lines.push(`  Medication: ${m}`);
+    if (v.discharge_date) lines.push(`  Discharge: ${v.discharge_date}${v.discharge_time ? " " + v.discharge_time : ""}${v.discharge_condition ? " - " + v.discharge_condition : ""}`);
+    for (const d of (v.discharge_instructions || [])) lines.push(`  Discharge instruction: ${d}`);
+    if (v.follow_up_appointment) lines.push(`  Follow-up: ${v.follow_up_appointment}`);
+    for (const f of (v.follow_up_investigations || [])) lines.push(`  Follow-up investigation: ${f}`);
+    if (v.follow_up) lines.push(`  Follow-up: ${v.follow_up}`);
+    lines.push("");
+  }
+  lines.push("Missing information:");
+  for (const x of (content.missing_information || [])) lines.push(`- ${x}`);
+  lines.push("");
+  lines.push("Conflicting information:");
+  for (const x of (content.conflicting_information || [])) lines.push(`- ${x}`);
+  lines.push("");
+  lines.push("Source references:");
+  for (const s of (content.sources || [])) {
+    const docLabel = s.document_name || "Unknown document";
+    const docId = s.document_id != null ? s.document_id : "n/a";
+    const pageLabel = s.page != null ? `Page: ${s.page}` : "Page unavailable";
+    const statusLabel = s.verification_status || "unverified";
+    lines.push(`- Doc ${docId}: ${docLabel} | ${pageLabel} | Status: ${statusLabel}`);
+  }
+  lines.push("");
+  lines.push(content.disclaimer || "AI-generated content. Not medical advice. Requires clinician verification.");
+  return lines.join("\n");
+}
+
 async function renderSummary() {
   let patients = [];
   let selectedId = state.summaryPatientId || null;
@@ -2491,6 +2573,18 @@ async function loadSummary(patientId, patients) {
       </div>
     ` : ""}
 
+    ${latest ? `
+      <div class="card" style="margin-top:16px">
+        <div class="card-head">
+          <div><div class="card-title">Complete summary (text)</div><div class="card-sub">Readable clinical handover text</div></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-secondary" id="copy-summary">${icon("clipboard", 16)} Copy summary</button>
+          </div>
+        </div>
+        <textarea id="summary-text" readonly style="width:100%;min-height:260px;font-family:monospace;font-size:13px"></textarea>
+      </div>
+    ` : ""}
+
     ${content ? `
       <div class="card" style="margin-top:16px">
         <div class="card-head"><div><div class="card-title">Patient overview</div><div class="card-sub">Identity and alerts</div></div></div>
@@ -2568,6 +2662,22 @@ async function loadSummary(patientId, patients) {
     versionSelect.addEventListener("change", () => {
       state.summaryViewVersionId = Number(versionSelect.value);
       loadSummary(patientId, patients);
+    });
+  }
+
+  const summaryText = document.getElementById("summary-text");
+  if (summaryText) {
+    summaryText.value = summaryToPlainText(content, latest);
+  }
+  const copyBtn = document.getElementById("copy-summary");
+  if (copyBtn) {
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(summaryToPlainText(content, latest));
+        toast("Summary copied.");
+      } catch {
+        toast("Copy failed.", "error");
+      }
     });
   }
 

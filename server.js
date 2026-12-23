@@ -387,18 +387,59 @@ function buildSummaryPdf(patient, row, content) {
   lines.push(`Status: ${row.stale ? "stale" : row.status}`);
   const o = content.patient_overview || {};
   lines.push(`Total visits: ${o.total_visits ?? 0}`);
-  lines.push(`First visit: ${o.first_visit || ""}`);
-  lines.push(`Latest visit: ${o.latest_visit || ""}`);
+  lines.push(`First visit: ${o.first_visit || "Not documented in the available records."}`);
+  lines.push(`Latest visit: ${o.latest_visit || "Not documented in the available records."}`);
+  if ((o.conditions || []).length) lines.push(`Conditions: ${(o.conditions || []).join(", ")}`);
+  if ((o.alerts || []).length) lines.push(`Alerts: ${(o.alerts || []).join(", ")}`);
   lines.push("");
   lines.push("Medical history:");
   for (const x of (content.medical_history?.current_diagnoses || [])) lines.push(`- ${x}`);
+  for (const x of (content.medical_history?.past_diagnoses || [])) lines.push(`- Past: ${x}`);
+  for (const x of (content.medical_history?.chronic_conditions || [])) lines.push(`- Chronic: ${x}`);
+  for (const x of (content.medical_history?.allergies || [])) lines.push(`- Allergy: ${x}`);
+  for (const x of (content.medical_history?.surgical_history || [])) lines.push(`- Surgery: ${x}`);
+  for (const x of (content.medical_history?.hospitalizations || [])) lines.push(`- Hospitalization: ${x}`);
   lines.push("");
   lines.push("Medications:");
-  for (const m of (content.medications?.current || [])) lines.push(`- ${m.name} ${m.dosage || ""} ${m.frequency || ""}`);
+  const medGroups = ["current", "historical", "discontinued"];
+  for (const g of medGroups) {
+    for (const m of (content.medications?.[g] || [])) {
+      lines.push(`- ${m.name}${m.generic_name ? ` (${m.generic_name})` : ""} | ${m.dosage || ""} ${m.frequency || ""}${m.route ? ` | route: ${m.route}` : ""} | status: ${m.status || "unknown"}${m.start_date ? ` | start: ${m.start_date}` : ""}${m.stop_date ? ` | stop: ${m.stop_date}` : ""}`);
+    }
+  }
+  for (const x of (content.medications?.changes || [])) lines.push(`- Change: ${x}`);
+  for (const x of (content.medications?.conflicts || [])) lines.push(`- Conflict: ${x}`);
   lines.push("");
   lines.push("Investigations:");
   for (const x of (content.investigations?.results || [])) lines.push(`- ${x}`);
+  for (const x of (content.investigations?.trends || [])) lines.push(`- Trend: ${x}`);
+  for (const x of (content.investigations?.imaging_findings || [])) lines.push(`- Imaging: ${x}`);
+  for (const x of (content.investigations?.procedures || [])) lines.push(`- Procedure: ${x}`);
+  for (const x of (content.investigations?.missing || [])) lines.push(`- Missing: ${x}`);
   lines.push("");
+  lines.push("Hospital visit timeline:");
+  for (const v of (content.visit_timeline || [])) {
+    lines.push(`${v.visit_date || "Undated visit"}${v.visit_time ? " " + v.visit_time : ""}`);
+    if (v.hospital_name) lines.push(`  Hospital: ${v.hospital_name}${v.hospital_location ? ", " + v.hospital_location : ""}`);
+    if (v.department) lines.push(`  Department: ${v.department}`);
+    if (v.treating_doctor) lines.push(`  Doctor: ${v.treating_doctor}`);
+    if (v.reason_for_visit || v.reason) lines.push(`  Reason: ${v.reason_for_visit || v.reason}`);
+    for (const s of (v.symptoms || [])) lines.push(`  Symptom: ${s}`);
+    for (const f of (v.findings || [])) lines.push(`  Finding: ${f}`);
+    if (v.diagnosis) lines.push(`  Diagnosis: ${v.diagnosis}`);
+    if (v.admission_date) lines.push(`  Admission: ${v.admission_date}${v.admission_time ? " " + v.admission_time : ""}${v.admission_reason ? " - " + v.admission_reason : ""}${v.ward ? " (" + v.ward + ")" : ""}`);
+    for (const o of (v.clinical_observations || [])) lines.push(`  Observation: ${o}`);
+    if (v.treatment) lines.push(`  Treatment: ${v.treatment}`);
+    for (const p of (v.procedures || [])) lines.push(`  Procedure: ${p}`);
+    for (const i of (v.investigations || [])) lines.push(`  Investigation: ${i}`);
+    for (const m of (v.medications || [])) lines.push(`  Medication: ${m}`);
+    if (v.discharge_date) lines.push(`  Discharge: ${v.discharge_date}${v.discharge_time ? " " + v.discharge_time : ""}${v.discharge_condition ? " - " + v.discharge_condition : ""}`);
+    for (const d of (v.discharge_instructions || [])) lines.push(`  Discharge instruction: ${d}`);
+    if (v.follow_up_appointment) lines.push(`  Follow-up: ${v.follow_up_appointment}`);
+    for (const f of (v.follow_up_investigations || [])) lines.push(`  Follow-up investigation: ${f}`);
+    if (v.follow_up) lines.push(`  Follow-up: ${v.follow_up}`);
+    lines.push("");
+  }
   lines.push("Missing information:");
   for (const x of (content.missing_information || [])) lines.push(`- ${x}`);
   lines.push("");
@@ -409,32 +450,76 @@ function buildSummaryPdf(patient, row, content) {
   for (const s of (content.sources || [])) {
     const docLabel = s.document_name || "Unknown document";
     const docId = s.document_id != null ? s.document_id : "n/a";
-    const pageLabel = (s.page != null && s.page !== "") ? `Page: ${s.page}` : "Page: not available";
+    const pageLabel = (s.page != null && s.page !== "") ? `Page: ${s.page}` : "Page unavailable";
     const statusLabel = s.verification_status || "unverified";
-    lines.push(`- Doc ${docId}: ${docLabel} | ${pageLabel} | Status: ${statusLabel}`);
+    const hosp = s.hospital ? ` | Hospital: ${s.hospital}` : "";
+    lines.push(`- Doc ${docId}: ${docLabel} | ${pageLabel} | Status: ${statusLabel}${hosp}`);
   }
   lines.push("");
   lines.push(content.disclaimer || "AI-generated content. Not medical advice. Requires clinician verification.");
 
-  const text = lines.map((l) => `(${pdfEscape(l)}) Tj T*`).join("\n");
-  const stream = `BT\n/F1 10 Tf\n50 760 Td\n14 TL\n${text}\nET`;
-  const objects = [
-    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj",
-    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj",
-    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj",
-    "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj",
-    `5 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj`,
-  ];
+  // Paginate.
+  const pageSize = 46;
+  const pages = [];
+  for (let i = 0; i < lines.length; i += pageSize) pages.push(lines.slice(i, i + pageSize));
+  if (pages.length === 0) pages.push([]);
+  const totalPages = pages.length;
+
+  const fontObj = "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj";
+  const pageObjects = [];
+  const contentObjects = [];
+  let nextObj = 5;
+  const pageObjNums = [];
+  const contentObjNums = [];
+  for (let p = 0; p < totalPages; p++) {
+    pageObjNums.push(nextObj++);
+    contentObjNums.push(nextObj++);
+  }
+  const kids = pageObjNums.map((n) => `${n} 0 R`).join(" ");
+
   let pdf = "%PDF-1.4\n";
   const offsets = [];
-  for (const obj of objects) {
-    offsets.push(pdf.length);
-    pdf += obj + "\n";
+  // obj 1 catalog
+  offsets.push(pdf.length);
+  pdf += "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
+  // obj 2 pages
+  offsets.push(pdf.length);
+  pdf += `2 0 obj\n<< /Type /Pages /Kids [${kids}] /Count ${totalPages} >>\nendobj\n`;
+  // obj 3 unused placeholder? We'll skip; keep font as 4? Actually font at 4.
+  // Ensure font object number 4 exists.
+  // We need offsets array index alignment with object numbers. Let's rebuild with explicit numbering.
+  // Reset approach: build array of {num, body}.
+  pdf = "%PDF-1.4\n";
+  const objs = [];
+  objs.push({ num: 1, body: "<< /Type /Catalog /Pages 2 0 R >>" });
+  objs.push({ num: 2, body: `<< /Type /Pages /Kids [${kids}] /Count ${totalPages} >>` });
+  objs.push({ num: 4, body: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>" });
+  for (let p = 0; p < totalPages; p++) {
+    const pageNum = pageObjNums[p];
+    const contentNum = contentObjNums[p];
+    const pageLines = pages[p];
+    const text = pageLines.map((l) => `(${pdfEscape(l)}) Tj T*`).join("\n");
+    const footer = `BT\n/F1 8 Tf\n50 30 Td\n(Page ${p + 1} of ${totalPages}) Tj\nET`;
+    const stream = `BT\n/F1 10 Tf\n50 760 Td\n14 TL\n${text}\nET\n${footer}`;
+    objs.push({ num: contentNum, body: `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream` });
+    objs.push({ num: pageNum, body: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents ${contentNum} 0 R >>` });
+  }
+  // sort by num
+  objs.sort((a, b) => a.num - b.num);
+  const offsetMap = {};
+  for (const o of objs) {
+    offsetMap[o.num] = pdf.length;
+    pdf += `${o.num} 0 obj\n${o.body}\nendobj\n`;
   }
   const xrefPos = pdf.length;
-  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (const off of offsets) pdf += `${String(off).padStart(10, "0")} 00000 n \n`;
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
+  const maxNum = objs[objs.length - 1].num;
+  pdf += `xref\n0 ${maxNum + 1}\n`;
+  pdf += "0000000000 65535 f \n";
+  for (let n = 1; n <= maxNum; n++) {
+    if (offsetMap[n] != null) pdf += `${String(offsetMap[n]).padStart(10, "0")} 00000 n \n`;
+    else pdf += "0000000000 65535 f \n";
+  }
+  pdf += `trailer\n<< /Size ${maxNum + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
   return new TextEncoder().encode(pdf);
 }
 
