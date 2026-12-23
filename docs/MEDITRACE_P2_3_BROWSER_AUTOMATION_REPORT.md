@@ -22,7 +22,10 @@ Chromium headless on Windows. Viewport default 1280x720.
 - Patient voice reporting modal open and text submit.
 
 ## Results
-Playwright: 17 tests passed, 0 failed.
+Playwright: 25 tests passed, 0 failed.
+Bun: 338 passed.
+Python: 45 passed.
+Frontend build: passed.
 Bun: 338 passed.
 Python: 45 passed.
 Frontend build: passed.
