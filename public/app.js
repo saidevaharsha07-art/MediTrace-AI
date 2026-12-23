@@ -623,16 +623,27 @@ function renderAuth(mode = "login", notice = "") {
       renderForm();
     })
   );
+  let demoLoggingIn = false;
   $$("[data-demologin]", app).forEach((b) =>
     b.addEventListener("click", async () => {
+      if (demoLoggingIn) return;
       const role = b.dataset.demologin;
-      b.disabled = true;
+      demoLoggingIn = true;
+      const all = $$("[data-demologin]", app);
+      all.forEach((btn) => { btn.disabled = true; });
+      const span = b.querySelector("span");
+      const originalDesc = span ? span.textContent : "";
+      if (span) span.textContent = "Signing in…";
       try {
         const { user } = await api("/api/v1/auth/demo-login", { method: "POST", body: { role } });
         enterApp(user);
       } catch (err) {
+        console.error(err);
         toast(err.message || "Demo login failed.", "error");
-        b.disabled = false;
+      } finally {
+        demoLoggingIn = false;
+        all.forEach((btn) => { btn.disabled = false; });
+        if (span) span.textContent = originalDesc;
       }
     })
   );

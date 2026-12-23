@@ -915,3 +915,66 @@ export async function seedIfEmpty() {
   ensureAuditChain();
   return "demo";
 }
+
+/* ------------------------------------------------------------------ */
+/* Idempotent demo account provisioning                               */
+/*                                                                    */
+/* Used when DEMO_LOGIN_ENABLED is true (or in non-production) to     */
+/* ensure the four demo accounts exist without duplicating them.       */
+/* ------------------------------------------------------------------ */
+export function ensureDemoAccounts() {
+  const hash = (pw) => Bun.password.hashSync(pw, { algorithm: "bcrypt", cost: 10 });
+  const insertUser = db.prepare(
+    `INSERT INTO users (name, email, password_hash, role, status, phone, specialization, created_at)
+     VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`
+  );
+  const now = new Date().toISOString();
+
+  const staff = [
+    { email: "admin@meditrace.in", name: "Ananya Sharma", role: "admin", password: "Admin@123", phone: "+91 98450 11111", specialization: "" },
+    { email: "dr.mehta@meditrace.in", name: "Dr. Rajesh Mehta", role: "doctor", password: "Doctor@123", phone: "+91 98450 22222", specialization: "Cardiology" },
+    { email: "reviewer@meditrace.in", name: "Kavita Nair", role: "reviewer", password: "Reviewer@123", phone: "+91 98450 44444", specialization: "" },
+  ];
+
+  const ids = {};
+  for (const a of staff) {
+    const existing = db.query("SELECT id FROM users WHERE email = ?").get(a.email);
+    if (existing) {
+      ids[a.role] = existing.id;
+      continue;
+    }
+    const id = insertUser.run(a.name, a.email, hash(a.password), a.role, a.phone, a.specialization, now).lastInsertRowid;
+    ids[a.role] = id;
+  }
+
+  // Patient demo account.
+  let patientUserId = db.query("SELECT id FROM users WHERE email = ?").get("patient@meditrace.in")?.id;
+  let createdPatient = false;
+  if (!patientUserId) {
+    patientUserId = insertUser.run("Arjun Verma", "patient@meditrace.in", hash("Patient@123"), "patient", "+91 98450 55555", "", now).lastInsertRowid;
+    createdPatient = true;
+  }
+
+  if (createdPatient) {
+    const insertPatient = db.prepare(
+      `INSERT INTO patients (full_name, dob, gender, blood_group, phone, address, emergency_contact, user_id, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const pid = insertPatient.run(
+      "Arjun Verma", "1990-03-14", "Male", "B+", "+91 98450 55555",
+      "12, Lake View Road, Bengaluru", "Neha Verma · +91 98450 77777",
+      patientUserId, ids.admin || null, now
+    ).lastInsertRowid;
+    ensureConsentDefaults(pid, patientUserId, now, {
+      source: "demo_seed",
+      actorName: "Ananya Sharma",
+      grants: { care_sharing: true, data_processing: true },
+    });
+    if (ids.doctor) {
+      const existsAssign = db.query("SELECT 1 FROM patient_doctors WHERE patient_id = ? AND doctor_id = ?").get(pid, ids.doctor);
+      if (!existsAssign) {
+        db.prepare("INSERT INTO patient_doctors (patient_id, doctor_id) VALUES (?, ?)").run(pid, ids.doctor);
+      }
+    }
+  }
+}

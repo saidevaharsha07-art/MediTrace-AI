@@ -25,6 +25,7 @@ export default defineConfig({
       AUTH_RATE_MAX: "500",
       RATE_LIMIT_MAX: "5000",
       MEDITRACE_DISABLE_DOTENV: "1",
+      DEMO_LOGIN_ENABLED: "true",
       GEMINI_API_KEY: "",
     },
   },
