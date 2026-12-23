@@ -1347,6 +1347,136 @@ function openVoiceAssistantModal(patientId) {
   });
 }
 
+/* ------------------------------ voice report modal ------------------- */
+async function openVoiceReportModal(patientId) {
+  // Load existing reports
+  let reports = [];
+  try {
+    const r = await api(`/api/v1/patients/${patientId}/voice-reports`);
+    reports = r.json.reports || [];
+  } catch (e) { reports = []; }
+  const historyHtml = reports.length
+    ? reports.map((rep) => `<div class="card" style="margin-bottom:8px"><div class="card-sub">${esc(rep.submitted_at || rep.created_at)} · ${esc(rep.language)} · ${esc(rep.review_status)}</div><div style="white-space:pre-wrap;font-size:13px;margin-top:6px">${esc(rep.edited_transcript || rep.transcript)}</div>${rep.review_notes ? `<div class="muted text-sm" style="margin-top:6px">Doctor note: ${esc(rep.review_notes)}</div>` : ""}</div>`).join("")
+    : `<div class="muted text-sm">No reports yet.</div>`;
+  const body = `
+    <div class="field"><label for="vr-lang">Language</label><select id="vr-lang"><option value="en">English</option><option value="te">Telugu</option><option value="hi">Hindi</option></select></div>
+    <div class="field">
+      <label>Microphone</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary btn-sm" id="vr-start">${icon("mic",14)} Start</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="vr-stop">Stop</button>
+      </div>
+      <div id="vr-status" class="muted text-sm" style="margin-top:6px">Idle.</div>
+    </div>
+    <div class="field"><label for="vr-transcript">Your health report (editable)</label><textarea id="vr-transcript" rows="6" placeholder="Speak or type your health information..."></textarea></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <button type="button" class="btn btn-secondary btn-sm" id="vr-structure">Structure with AI</button>
+    </div>
+    <div id="vr-structured" class="muted text-sm"></div>
+    <div class="info-banner" style="margin-top:8px">${icon("shield",17)}<span>Patient-reported information — not clinically verified.</span></div>
+    <hr class="divider" />
+    <div class="card-title" style="margin-bottom:6px">Previous reports</div>
+    <div id="vr-history">${historyHtml}</div>
+  `;
+  openModal({
+    title: "Voice Health Reporting",
+    subtitle: "Report your health information. It will be saved as patient-reported (not clinically verified).",
+    body, submitLabel: "Submit report", wide: true,
+    onMount: ({ overlay }) => {
+      const status = $("#vr-status", overlay);
+      const ta = $("#vr-transcript", overlay);
+      const structuredEl = $("#vr-structured", overlay);
+      let rec = null;
+      let structuredData = null;
+      let aiStatus = "not_requested";
+      $("#vr-start", overlay).addEventListener("click", () => {
+        const langMap = { en: "en-US", te: "te-IN", hi: "hi-IN" };
+        const lang = langMap[$("#vr-lang", overlay).value] || "en-US";
+        if (!speechSupported()) { status.textContent = "Speech recognition not supported."; return; }
+        rec = createRecognizer(lang);
+        if (!rec) { status.textContent = "Unavailable."; return; }
+        rec.onresult = (e) => {
+          let txt = "";
+          for (let i = e.resultIndex; i < e.results.length; i++) txt += e.results[i][0].transcript;
+          ta.value += (ta.value ? " " : "") + txt;
+        };
+        rec.onerror = (e) => { status.textContent = "Error: " + e.error; };
+        rec.onend = () => { status.textContent = "Stopped."; };
+        try { rec.start(); status.textContent = "Recording..."; } catch (e) { status.textContent = "Could not start: " + e.message; }
+      });
+      $("#vr-stop", overlay).addEventListener("click", () => { if (rec) { rec.stop(); rec = null; status.textContent = "Stopped."; } });
+      $("#vr-structure", overlay).addEventListener("click", guard(async () => {
+        const transcript = ta.value.trim();
+        if (!transcript) { toast("Enter a report first.", "error"); return; }
+        const lang = $("#vr-lang", overlay).value;
+        try {
+          const res = await api("/api/v1/voice/structure-report", { method: "POST", body: { language: lang, transcript } });
+          structuredData = res.json.structured;
+          aiStatus = "success";
+          if (structuredEl) structuredEl.innerHTML = `<pre style="white-space:pre-wrap;font-size:12px">${esc(JSON.stringify(structuredData, null, 2))}</pre>`;
+          toast("Structured preview ready. Review before submitting.");
+        } catch (err) {
+          aiStatus = "failed";
+          if (err instanceof ApiError && err.status === 401) return sessionExpired();
+          toast(err.message || "Structuring failed. You can still submit the transcript.", "error");
+        }
+      }));
+      // store state on overlay for submit
+      overlay._vr = { ta, getTranscript: () => ta.value.trim(), getEdited: () => ta.value.trim(), getStructured: () => structuredData, getAiStatus: () => aiStatus, getLang: () => $("#vr-lang", overlay).value };
+    },
+    onSubmit: async ({ overlay, close }) => {
+      const st = overlay._vr;
+      const transcript = st.getTranscript();
+      if (!transcript) throw new ApiError("Transcript is required.", 400);
+      await api("/api/v1/voice/report", { method: "POST", body: {
+        language: st.getLang(),
+        transcript,
+        edited_transcript: st.getEdited(),
+        structured: st.getStructured(),
+        ai_status: st.getAiStatus(),
+      } });
+      toast("Report submitted. It is patient-reported and not clinically verified.");
+      close();
+    },
+  });
+}
+
+/* ------------------------------ voice reports review (doctor) --------- */
+async function openVoiceReportsReviewModal(patientId) {
+  let reports = [];
+  try {
+    const r = await api(`/api/v1/patients/${patientId}/voice-reports`);
+    reports = r.json.reports || [];
+  } catch (e) { reports = []; }
+  const listHtml = reports.length
+    ? reports.map((rep) => `<div class="card" style="margin-bottom:10px">
+        <div class="card-sub">${esc(rep.submitted_at || rep.created_at)} · ${esc(rep.language)} · ${esc(rep.review_status)}</div>
+        <div style="white-space:pre-wrap;font-size:13px;margin-top:6px">${esc(rep.edited_transcript || rep.transcript)}</div>
+        ${rep.structured_json ? `<details style="margin-top:6px"><summary class="muted text-sm">Structured</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(rep.structured_json)}</pre></details>` : ""}
+        ${rep.review_status === "pending" ? `<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><textarea data-review-notes="${rep.id}" rows="2" placeholder="Review notes (optional)" style="flex:1"></textarea><button class="btn btn-primary btn-sm" data-review-btn="${rep.id}">Mark reviewed</button></div>` : (rep.review_notes ? `<div class="muted text-sm" style="margin-top:6px">Doctor note: ${esc(rep.review_notes)}</div>` : "")}
+      </div>`).join("")
+    : `<div class="muted text-sm">No patient voice reports.</div>`;
+  openModal({
+    title: "Patient Voice Reports",
+    subtitle: "Patient-reported information — not clinically verified.",
+    body: `<div>${listHtml}</div>`,
+    submitLabel: "Close", wide: true,
+    onMount: ({ overlay }) => {
+      $$('[data-review-btn]', overlay).forEach((btn) => {
+        btn.addEventListener("click", guard(async () => {
+          const rid = Number(btn.dataset.reviewBtn);
+          const notes = $(`[data-review-notes="${rid}"]`, overlay)?.value || "";
+          await api(`/api/v1/patients/${patientId}/voice-reports/${rid}/review`, { method: "POST", body: { review_notes: notes } });
+          toast("Report marked reviewed.");
+          close();
+          openVoiceReportsReviewModal(patientId);
+        }));
+      });
+    },
+    onSubmit: async () => {},
+  });
+}
+
 /* ------------------------------ review modal ------------------------- */
 function openReviewModal(doc, onDone) {
   const body = `
@@ -1573,6 +1703,7 @@ async function renderDashboard() {
         </div>
       </div>
       <div class="page-actions">
+        <button class="btn btn-secondary btn-sm" data-action="voice-report">${icon("mic", 15)} Report health by voice</button>
         <a class="btn btn-outline btn-sm" href="#/records">${icon("clipboard", 15)} My records</a>
         <a class="btn btn-primary btn-sm" href="#/documents">${icon("file", 15)} My documents</a>
       </div>
@@ -1619,6 +1750,12 @@ async function renderDashboard() {
   }
 
   setView(html);
+  if (role === "patient" && d.patient) {
+    const vrBtn = $('[data-action="voice-report"]');
+    if (vrBtn) {
+      vrBtn.addEventListener("click", guard(() => openVoiceReportModal(d.patient.id)));
+    }
+  }
 }
 
 /* ------------------------------ patients ----------------------------- */
@@ -1749,6 +1886,7 @@ async function renderPatientDetail(id) {
         </div>
       </div>
       <div class="page-actions">
+        ${isDoctor ? `<button class="btn btn-secondary btn-sm" data-action="voice-reports-review">${icon("mic", 15)} Voice reports</button>` : ""}
         <button class="btn btn-outline" data-action="edit-patient">${icon("edit", 16)} Edit details</button>
       </div>
     </div>
@@ -1791,6 +1929,7 @@ async function renderPatientDetail(id) {
   );
 
   if (isDoctor) {
+    $('[data-action="voice-reports-review"]')?.addEventListener("click", guard(() => openVoiceReportsReviewModal(id)));
     $('[data-action="add-record"]')?.addEventListener(
       "click",
       guard(() => openRecordModal({ patientId: p.id, patientName: p.full_name, onDone: () => renderPatientDetail(id) }))

@@ -34,6 +34,21 @@ class VoiceAnswer(PydanticBase):
     disclaimer: str = "AI-generated. Not medical advice. Consult a clinician."
 
 
+class PatientVoiceReport(PydanticBase):
+    symptoms: List[str] = Field(default_factory=list)
+    symptom_duration: List[str] = Field(default_factory=list)
+    severity_as_described: List[str] = Field(default_factory=list)
+    previous_hospital_visits: List[str] = Field(default_factory=list)
+    previous_procedures: List[str] = Field(default_factory=list)
+    current_medications_as_reported: List[str] = Field(default_factory=list)
+    medication_experiences: List[str] = Field(default_factory=list)
+    possible_side_effects: List[str] = Field(default_factory=list)
+    allergies_as_reported: List[str] = Field(default_factory=list)
+    follow_up_concerns: List[str] = Field(default_factory=list)
+    additional_comments: List[str] = Field(default_factory=list)
+    original_transcript: str = ""
+
+
 def main():
     mode = os.environ.get("VOICE_MODE", "dictate")
     language = os.environ.get("VOICE_LANGUAGE", "en")
@@ -107,6 +122,22 @@ def main():
         try:
             ans = gemini.generate_structured(prompt, VoiceAnswer, system_instruction=SYSTEM_GUARD)
             data = ans.model_dump() if hasattr(ans, "model_dump") else dict(ans)
+            print(json.dumps(data))
+        except Exception as e:
+            print(json.dumps({"error": str(e)}))
+    elif mode == "structure_report":
+        from gemini.prompts import SYSTEM_GUARD
+        prompt = (
+            f"You are a patient-facing medical documentation assistant. Language: {language}.\n"
+            "Structure the patient's health report into categories.\n"
+            "Do not invent information. Use empty lists when information is missing.\n"
+            "Preserve the original transcript.\n\n"
+            f"Transcript:\n{transcript}\n"
+        )
+        try:
+            result = gemini.generate_structured(prompt, PatientVoiceReport, system_instruction=SYSTEM_GUARD)
+            data = result.model_dump() if hasattr(result, "model_dump") else dict(result)
+            data["original_transcript"] = transcript
             print(json.dumps(data))
         except Exception as e:
             print(json.dumps({"error": str(e)}))

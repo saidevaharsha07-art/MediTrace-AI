@@ -1495,6 +1495,88 @@ route("POST", "/api/v1/voice/ask", async ({ req, user }) => {
   return json({ answer: result });
 });
 
+route("POST", "/api/v1/voice/structure-report", async ({ req, user }) => {
+  if (!user) return fail("Not signed in.", 401);
+  if (user.role !== "patient") return fail("Only patients can submit health reports.", 403);
+  const body = await readJson(req).catch(() => ({}));
+  const language = String(body?.language || "en").slice(0, 8);
+  const transcript = String(body?.transcript || "").slice(0, 20000);
+  if (!transcript.trim()) return fail("Transcript is required.");
+  const prow = db.query("SELECT id FROM patients WHERE user_id = ?").get(user.id);
+  const patientId = prow ? prow.id : null;
+  if (!patientId) return fail("No patient profile.", 403);
+  const aiDir = join(import.meta.dir, "ai-service");
+  const cookie = req.headers.get("cookie") || "";
+  const csrfToken = parseCookies(req)[CSRF_COOKIE] || "";
+  const child = Bun.spawn(["python", "-m", "services.voice_cli"], {
+    cwd: aiDir,
+    env: { ...process.env, VOICE_MODE: "structure_report", VOICE_LANGUAGE: language, VOICE_TRANSCRIPT: transcript, PATIENT_ID: String(patientId), MEDITRACE_BASE_URL: `http://127.0.0.1:${PORT}`, MEDITRACE_COOKIE: cookie, MEDITRACE_CSRF: csrfToken },
+    stdout: "pipe", stderr: "pipe",
+  });
+  const timer = setTimeout(() => { try { child.kill(); } catch {} }, 120000);
+  const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  clearTimeout(timer);
+  if (exitCode !== 0) return fail("Structuring failed.", 500);
+  let result; try { result = JSON.parse(stdout); } catch { return fail("Invalid response.", 500); }
+  if (result && result.error) return fail(String(result.error), 502);
+  return json({ structured: result });
+});
+
+route("POST", "/api/v1/voice/report", async ({ req, user }) => {
+  if (!user) return fail("Not signed in.", 401);
+  if (user.role !== "patient") return fail("Only patients can submit health reports.", 403);
+  const body = await readJson(req).catch(() => ({}));
+  const language = String(body?.language || "en").slice(0, 8);
+  const transcript = String(body?.transcript || "").slice(0, 20000);
+  const edited = String(body?.edited_transcript || transcript).slice(0, 20000);
+  const aiStatus = String(body?.ai_status || "not_requested").slice(0, 32);
+  const structured = body?.structured ?? null;
+  if (!transcript.trim()) return fail("Transcript is required.");
+  const prow = db.query("SELECT id FROM patients WHERE user_id = ?").get(user.id);
+  const patientId = prow ? prow.id : null;
+  if (!patientId) return fail("No patient profile.", 403);
+  const now = nowIso();
+  const info = db.prepare(`INSERT INTO voice_notes (patient_id, user_id, role, mode, language, transcript, edited_transcript, structured_json, status, ai_status, review_status, submitted_at, created_at) VALUES (?, ?, 'patient', 'patient_report', ?, ?, ?, ?, 'submitted', ?, 'pending', ?, ?)`).run(patientId, user.id, language, transcript, edited, structured ? JSON.stringify(structured) : null, aiStatus, now, now);
+  logAudit({ user, action: "patient_voice_report_submitted", entity: "patient", entityId: patientId, details: `Patient voice report submitted (${language}).`, ip: clientIp(req) });
+  return json({ id: info.lastInsertRowid, ok: true });
+});
+
+route("GET", "/api/v1/patients/:id/voice-reports", async ({ user, params }) => {
+  if (!user) return fail("Not signed in.", 401);
+  const id = Number(params.id);
+  // patient self
+  if (user.role === "patient") {
+    const prow = db.query("SELECT id FROM patients WHERE user_id = ?").get(user.id);
+    if (!prow || prow.id !== id) return fail("Forbidden.", 403);
+  } else if (user.role === "doctor") {
+    if (!isDoctorAssigned(id, user.id)) return fail("You are not assigned to this patient.", 403);
+    if (!hasConsent(id, "care_sharing")) return fail("This patient has withdrawn consent to share their record with the care team.", 403);
+  } else if (user.role === "admin") {
+    // operational read allowed
+  } else {
+    return fail("Forbidden.", 403);
+  }
+  const rows = db.query("SELECT id, patient_id, user_id, role, mode, language, transcript, edited_transcript, structured_json, status, ai_status, review_status, reviewed_by, reviewed_at, review_notes, submitted_at, created_at FROM voice_notes WHERE patient_id = ? AND mode = 'patient_report' ORDER BY created_at DESC").all(id);
+  return json({ reports: rows });
+});
+
+route("POST", "/api/v1/patients/:id/voice-reports/:reportId/review", async ({ req, user, params }) => {
+  if (!user) return fail("Not signed in.", 401);
+  if (user.role !== "doctor") return fail("Only treating doctors can review reports.", 403);
+  const id = Number(params.id);
+  const reportId = Number(params.reportId);
+  if (!isDoctorAssigned(id, user.id)) return fail("You are not assigned to this patient.", 403);
+  if (!hasConsent(id, "care_sharing")) return fail("This patient has withdrawn consent to share their record with the care team.", 403);
+  const body = await readJson(req).catch(() => ({}));
+  const notes = String(body?.review_notes || "").slice(0, 5000);
+  const row = db.query("SELECT id FROM voice_notes WHERE id = ? AND patient_id = ? AND mode = 'patient_report'").get(reportId, id);
+  if (!row) return fail("Report not found.", 404);
+  const now = nowIso();
+  db.prepare("UPDATE voice_notes SET review_status = 'reviewed', reviewed_by = ?, reviewed_at = ?, review_notes = ? WHERE id = ?").run(user.id, now, notes, reportId);
+  logAudit({ user, action: "patient_voice_report_reviewed", entity: "patient", entityId: id, details: `Reviewed patient voice report #${reportId}.`, ip: clientIp(req) });
+  return json({ ok: true });
+});
+
 route("GET", "/api/v1/patients/:id/summaries/:summaryId/pdf", ({ user, params, req }) => {
   if (!user) return fail("Not signed in.", 401);
   const id = Number(params.id);
