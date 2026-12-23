@@ -11,6 +11,7 @@ import { join } from "node:path";
 /* Configuration (environment)                                         */
 /* ------------------------------------------------------------------ */
 const IS_PROD = process.env.NODE_ENV === "production";
+const DEMO_LOGIN_ENABLED = process.env.DEMO_LOGIN_ENABLED === "true" || process.env.DEMO_LOGIN_ENABLED === "1";
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || "127.0.0.1";
 const TRUST_PROXY = process.env.TRUST_PROXY === "1" || process.env.TRUST_PROXY === "true";
@@ -661,6 +662,33 @@ route("POST", "/api/v1/auth/login", async ({ req, url }) => {
   return json({ user: publicUser(user) }, 200, { "Set-Cookie": sessionCookie(req, token, SESSION_DAYS * 86400) });
 });
 
+route("POST", "/api/v1/auth/demo-login", async ({ req, url }) => {
+  const ip = clientIp(req);
+  if (!DEMO_LOGIN_ENABLED) {
+    logAudit({ user: null, action: "demo_login_blocked", entity: "user", details: "Demo login attempted while disabled.", ip });
+    return fail("Demo login is disabled.", 403);
+  }
+  const body = await readJson(req);
+  const role = String(body.role || "").toLowerCase();
+  const roleMap = {
+    admin: "admin@meditrace.in",
+    administrator: "admin@meditrace.in",
+    doctor: "dr.mehta@meditrace.in",
+    patient: "patient@meditrace.in",
+    reviewer: "reviewer@meditrace.in",
+  };
+  const email = roleMap[role];
+  if (!email) return fail("Invalid demo role.", 400);
+  const user = db.query("SELECT * FROM users WHERE email = ?").get(email);
+  if (!user || user.status !== "active") return fail("Demo account unavailable.", 404);
+  const oldToken = parseCookies(req)[SESSION_COOKIE];
+  if (oldToken) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha256(oldToken));
+  db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(nowIso());
+  const token = createSession(user.id);
+  logAudit({ user, action: "demo_login", entity: "user", entityId: user.id, details: `Demo login as ${role}.`, ip });
+  return json({ user: publicUser(user) }, 200, { "Set-Cookie": sessionCookie(req, token, SESSION_DAYS * 86400) });
+});
+
 route("POST", "/api/v1/auth/register", async ({ req }) => {
   const body = await readJson(req);
   const name = clean(body.name, 120);
@@ -731,8 +759,8 @@ route("POST", "/api/v1/auth/logout", ({ req, user }) => {
 
 route("GET", "/api/v1/auth/me", ({ user }) => {
   // Returns a null user instead of an error so the initial page load stays clean.
-  if (!user) return json({ user: null, demoMode, privacyNoticeVersion: CONSENT_NOTICE_VERSION });
-  return json({ user: publicUser(user), demoMode, privacyNoticeVersion: CONSENT_NOTICE_VERSION });
+  if (!user) return json({ user: null, demoMode, demoLoginEnabled: DEMO_LOGIN_ENABLED, privacyNoticeVersion: CONSENT_NOTICE_VERSION });
+  return json({ user: publicUser(user), demoMode, demoLoginEnabled: DEMO_LOGIN_ENABLED, privacyNoticeVersion: CONSENT_NOTICE_VERSION });
 });
 
 route("PATCH", "/api/v1/auth/profile", async ({ req, user }) => {
@@ -2186,7 +2214,7 @@ const server = Bun.serve({
         const apiHit = apiLimiter(`api|${ip}`, RATE_LIMIT_MAX);
         if (apiHit.limited) {
           response = fail("Too many requests. Please slow down and try again shortly.", 429, { "Retry-After": String(apiHit.retryAfter) });
-        } else if (["POST", "PATCH", "PUT", "DELETE"].includes(req.method) && ["/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/password"].includes(pathname)) {
+        } else if (["POST", "PATCH", "PUT", "DELETE"].includes(req.method) && ["/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/password", "/api/v1/auth/demo-login"].includes(pathname)) {
           const authHit = authLimiter(`auth|${ip}`, AUTH_RATE_MAX);
           if (authHit.limited) {
             response = fail("Too many account requests. Please wait a few minutes and try again.", 429, { "Retry-After": String(authHit.retryAfter) });

@@ -2,7 +2,7 @@
    MediTrace — single-page application
    ===================================================================== */
 
-const state = { user: null, current: null, demoMode: false, privacyNoticeVersion: "2026-12-20", summaryViewVersionId: null };
+const state = { user: null, current: null, demoMode: false, demoLoginEnabled: false, privacyNoticeVersion: "2026-12-20", summaryViewVersionId: null };
 
 /* ------------------------------ tiny helpers ------------------------- */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -439,11 +439,11 @@ function downloadLink(d) {
 }
 
 /* ------------------------------ auth screen -------------------------- */
-const DEMO_ACCOUNTS = [
-  { role: "Administrator", email: "admin@meditrace.in", pass: "Admin@123" },
-  { role: "Doctor", email: "dr.mehta@meditrace.in", pass: "Doctor@123" },
-  { role: "Reviewer", email: "reviewer@meditrace.in", pass: "Reviewer@123" },
-  { role: "Patient", email: "patient@meditrace.in", pass: "Patient@123" },
+const DEMO_ROLES = [
+  { role: "Administrator", key: "admin", desc: "Operations and oversight" },
+  { role: "Doctor", key: "doctor", desc: "Clinical care and verification" },
+  { role: "Patient", key: "patient", desc: "Personal health records" },
+  { role: "Reviewer", key: "reviewer", desc: "Document review" },
 ];
 
 function renderAuth(mode = "login", notice = "") {
@@ -475,12 +475,12 @@ function renderAuth(mode = "login", notice = "") {
           ${notice ? `<div class="info-banner" style="margin-bottom:16px">${icon("info", 17)}<span>${esc(notice)}</span></div>` : ""}
           <div id="auth-body"></div>
           ${
-            state.demoMode
+            state.demoLoginEnabled
               ? `<div class="demo-box">
-                  <h4>Demo accounts — click to fill</h4>
+                  <h4>Try MediTrace Demo</h4>
                   <div class="demo-grid">
-                    ${DEMO_ACCOUNTS.map(
-                      (a) => `<button type="button" class="demo-btn" data-demo data-email="${esc(a.email)}" data-pass="${esc(a.pass)}"><strong>${esc(a.role)}</strong><span>${esc(a.email)}</span></button>`
+                    ${DEMO_ROLES.map(
+                      (a) => `<button type="button" class="demo-btn" data-demologin="${esc(a.key)}"><strong>${esc(a.role)}</strong><span>${esc(a.desc)}</span></button>`
                     ).join("")}
                   </div>
                 </div>`
@@ -623,14 +623,17 @@ function renderAuth(mode = "login", notice = "") {
       renderForm();
     })
   );
-  $$("[data-demo]", app).forEach((b) =>
-    b.addEventListener("click", () => {
-      currentMode = "login";
-      setTabs();
-      renderForm();
-      $("#login-email").value = b.dataset.email;
-      $("#login-pass").value = b.dataset.pass;
-      $("#login-pass").focus();
+  $$("[data-demologin]", app).forEach((b) =>
+    b.addEventListener("click", async () => {
+      const role = b.dataset.demologin;
+      b.disabled = true;
+      try {
+        const { user } = await api("/api/v1/auth/demo-login", { method: "POST", body: { role } });
+        enterApp(user);
+      } catch (err) {
+        toast(err.message || "Demo login failed.", "error");
+        b.disabled = false;
+      }
     })
   );
 }
@@ -3538,6 +3541,7 @@ async function boot() {
     const data = await api("/api/v1/auth/me");
     state.user = data.user;
     state.demoMode = !!data.demoMode;
+    state.demoLoginEnabled = !!data.demoLoginEnabled;
     if (data.privacyNoticeVersion) state.privacyNoticeVersion = data.privacyNoticeVersion;
   } catch {
     state.user = null;
