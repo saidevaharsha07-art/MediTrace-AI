@@ -120,6 +120,9 @@ try {
   const list = await api(admin, "GET", `/api/v1/patients/${patientId}/summaries`);
   check("admin can list summaries", list.status === 200, `status=${list.status}`);
 
+  // Restore care-sharing consent for lifecycle tests (p1 withdrew in seed data).
+  await api(patient, "PATCH", "/api/v1/privacy/consent", { type: "care_sharing", granted: true });
+
   // Seed a summary row directly for lifecycle tests.
   const now = new Date().toISOString();
   const content = { patient_overview: { identity: "Test Patient", record_id: "1", total_visits: 0 }, visit_timeline: [], medical_history: {}, medications: {}, investigations: {}, sources: [], missing_information: [], conflicting_information: [], disclaimer: "AI-generated content." };
@@ -131,18 +134,44 @@ try {
   check("seeded summary retrievable", latest2.status === 200, `status=${latest2.status}`);
   const summaryId = latest2.json.summary?.id;
 
-  // clinician verification by admin
-  const verify = await api(admin, "POST", `/api/v1/patients/${patientId}/summaries/${summaryId}/verify`);
-  check("admin can verify summary", verify.status === 200, `status=${verify.status}`);
+  // admin verification must be rejected
+  const adminVerify = await api(admin, "POST", `/api/v1/patients/${patientId}/summaries/${summaryId}/verify`);
+  check("admin cannot verify summary", adminVerify.status === 403, `status=${adminVerify.status}`);
+
+  // reviewer verification must be rejected
+  const reviewerVerify = await api(reviewer, "POST", `/api/v1/patients/${patientId}/summaries/${summaryId}/verify`);
+  check("reviewer cannot verify summary", reviewerVerify.status === 403, `status=${reviewerVerify.status}`);
+
+  // patient verification must be rejected
+  const patientVerify = await api(patient, "POST", `/api/v1/patients/${patientId}/summaries/${summaryId}/verify`);
+  check("patient cannot verify summary", patientVerify.status === 403, `status=${patientVerify.status}`);
+
+  // unassigned doctor verification must be rejected
+  const unassignedVerify = await api(unassigned, "POST", `/api/v1/patients/${patientId}/summaries/${summaryId}/verify`);
+  check("unassigned doctor cannot verify summary", unassignedVerify.status === 403, `status=${unassignedVerify.status}`);
+
+  // treating doctor verification succeeds
+  const doctorVerify = await api(dr1, "POST", `/api/v1/patients/${patientId}/summaries/${summaryId}/verify`);
+  check("treating doctor can verify summary", doctorVerify.status === 200, `status=${doctorVerify.status}`);
 
   const latest3 = await api(patient, "GET", `/api/v1/patients/${patientId}/summaries/latest`);
   check("summary marked verified", latest3.json.summary?.status === "verified");
+
+  // verify record stores doctor identity
+  const dbv = new Database(DB_PATH);
+  const vrow = dbv.query("SELECT verified_by FROM patient_summaries WHERE id = ?").get(summaryId);
+  dbv.close();
+  check("verification stores doctor identity", typeof vrow?.verified_by === "number" && vrow.verified_by > 0, `verified_by=${vrow?.verified_by}`);
 
   // stale via consent revocation
   const withdraw = await api(patient, "PATCH", "/api/v1/privacy/consent", { type: "care_sharing", granted: false });
   check("consent withdrawal ok", withdraw.status === 200, `status=${withdraw.status}`);
   const latest4 = await api(patient, "GET", `/api/v1/patients/${patientId}/summaries/latest`);
   check("summary marked stale after consent change", latest4.json.summary?.stale === true);
+
+  // revoked consent prevents verification
+  const verifyAfterRevoke = await api(dr1, "POST", `/api/v1/patients/${patientId}/summaries/${summaryId}/verify`);
+  check("revoked consent prevents verification", verifyAfterRevoke.status === 403, `status=${verifyAfterRevoke.status}`);
 
   // restore consent
   await api(patient, "PATCH", "/api/v1/privacy/consent", { type: "care_sharing", granted: true });

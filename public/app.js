@@ -2942,7 +2942,7 @@ async function loadSummary(patientId, patients) {
     : (versions[0] || null);
   if (latest) state.summaryViewVersionId = latest.id;
 
-  const canVerify = state.user.role === "admin" || state.user.role === "doctor";
+     const canVerify = state.user.role === "doctor";
   const content = latest?.content || null;
   const overview = content?.patient_overview || {};
   const statusLabel = latest ? (latest.stale ? "Stale" : latest.status === "verified" ? "Clinician verified" : "Unverified (AI-generated)") : "Not generated";

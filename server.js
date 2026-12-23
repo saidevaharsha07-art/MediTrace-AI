@@ -1418,11 +1418,14 @@ route("POST", "/api/v1/patients/:id/summaries/generate", async ({ req, user, par
 
 route("POST", "/api/v1/patients/:id/summaries/:summaryId/verify", async ({ req, user, params }) => {
   if (!user) return fail("Not signed in.", 401);
-  if (!["admin", "doctor"].includes(user.role)) return fail("You do not have permission to verify summaries.", 403);
+  if (user.role !== "doctor") return fail("Only treating doctors can verify clinical summaries.", 403);
   const id = Number(params.id);
   const summaryId = Number(params.summaryId);
   const access = canAccessPatient(user, id);
   if (!access.ok) return fail(access.error, access.status);
+  // Explicitly require assignment + care-sharing consent (canAccessPatient already enforces for doctors).
+  if (!isDoctorAssigned(id, user.id)) return fail("You are not assigned to this patient.", 403);
+  if (!hasConsent(id, "care_sharing")) return fail("This patient has withdrawn consent to share their record with the care team.", 403);
   const row = db.query("SELECT * FROM patient_summaries WHERE id = ? AND patient_id = ?").get(summaryId, id);
   if (!row) return fail("Summary not found.", 404);
   if (row.stale) return fail("This summary is stale. Regenerate it before verifying.", 409);
