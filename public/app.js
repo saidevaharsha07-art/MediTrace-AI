@@ -99,6 +99,7 @@ const ICONS = {
   back: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
   refresh: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15"/>',
   camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+  mic: '<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>',
   info: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
   stethoscope: '<path d="M4 3v6a5 5 0 0 0 10 0V3"/><path d="M9 14v3a5 5 0 0 0 10 0v-2"/><circle cx="19" cy="12" r="2"/>',
 };
@@ -1211,6 +1212,141 @@ function buildPdfFromJpegs(jpegArrays) {
   return new TextEncoder().encode(pdf);
 }
 
+/* ------------------------------ voice helpers ------------------------ */
+function speechSupported() {
+  return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+}
+function createRecognizer(lang) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return null;
+  const r = new SR();
+  r.lang = lang;
+  r.interimResults = true;
+  r.continuous = true;
+  return r;
+}
+
+/* ------------------------------ voice dictation modal ---------------- */
+async function openVoiceDictationModal({ patients, onDone }) {
+  if (!patients?.length) { toast("No patients available.", "error"); return; }
+  const body = `
+    <div class="field"><label for="vd-patient">Patient *</label><select id="vd-patient">${patients.map((p) => `<option value="${p.id}">${esc(p.full_name)} · ${patientCode(p.id)}</option>`).join("")}</select></div>
+    <div class="field"><label for="vd-lang">Language</label><select id="vd-lang"><option value="en-US">English</option><option value="te-IN">Telugu</option><option value="hi-IN">Hindi</option></select></div>
+    <div class="field">
+      <label>Microphone</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary btn-sm" id="vd-start">${icon("mic",14)} Start</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="vd-stop">Stop</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="vd-clear">Clear</button>
+      </div>
+      <div id="vd-status" class="muted text-sm" style="margin-top:6px">Idle.</div>
+    </div>
+    <div class="field"><label for="vd-transcript">Transcript</label><textarea id="vd-transcript" rows="6" placeholder="Speak or type..."></textarea></div>
+    <div id="vd-result" class="muted text-sm"></div>
+  `;
+  openModal({
+    title: "Voice Clinical Dictation",
+    subtitle: "Capture speech, review, and save a structured clinical note.",
+    body, submitLabel: "Structure with AI", wide: true,
+    onMount: ({ overlay }) => {
+      const status = $("#vd-status", overlay);
+      const ta = $("#vd-transcript", overlay);
+      let rec = null;
+      $("#vd-start", overlay).addEventListener("click", () => {
+        if (!speechSupported()) { status.textContent = "Speech recognition not supported in this browser."; return; }
+        const lang = $("#vd-lang", overlay).value;
+        rec = createRecognizer(lang);
+        if (!rec) { status.textContent = "Speech recognition unavailable."; return; }
+        rec.onresult = (e) => {
+          let txt = "";
+          for (let i = e.resultIndex; i < e.results.length; i++) txt += e.results[i][0].transcript;
+          ta.value += (ta.value ? " " : "") + txt;
+        };
+        rec.onerror = (e) => { status.textContent = "Error: " + e.error; };
+        rec.onend = () => { status.textContent = "Stopped."; };
+        try { rec.start(); status.textContent = "Recording..."; } catch (e) { status.textContent = "Could not start: " + e.message; }
+      });
+      $("#vd-stop", overlay).addEventListener("click", () => { if (rec) { rec.stop(); rec = null; status.textContent = "Stopped."; } });
+      $("#vd-clear", overlay).addEventListener("click", () => { ta.value = ""; });
+    },
+    onSubmit: async ({ overlay, close }) => {
+      const patientId = Number($("#vd-patient", overlay).value);
+      const lang = $("#vd-lang", overlay).value.split("-")[0];
+      const transcript = $("#vd-transcript", overlay).value.trim();
+      if (!transcript) throw new ApiError("Transcript is required.", 400);
+      const res = await api("/api/v1/voice/dictate", { method: "POST", body: { patient_id: patientId, language: lang, transcript } });
+      const note = res.json.note || {};
+      const resultEl = $("#vd-result", overlay);
+      if (resultEl) {
+        resultEl.innerHTML = `<pre style="white-space:pre-wrap;font-size:12px">${esc(JSON.stringify(note, null, 2))}</pre>`;
+      }
+      toast("Structured note generated. Review before saving.");
+    },
+  });
+}
+
+/* ------------------------------ patient voice assistant -------------- */
+function openVoiceAssistantModal(patientId) {
+  const body = `
+    <div class="field"><label for="va-lang">Language</label><select id="va-lang"><option value="en-US">English</option><option value="te-IN">Telugu</option><option value="hi-IN">Hindi</option></select></div>
+    <div class="field">
+      <label>Microphone</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary btn-sm" id="va-start">${icon("mic",14)} Start</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="va-stop">Stop</button>
+      </div>
+      <div id="va-status" class="muted text-sm" style="margin-top:6px">Idle.</div>
+    </div>
+    <div class="field"><label for="va-question">Question</label><textarea id="va-question" rows="3" placeholder="Speak or type your question..."></textarea></div>
+    <div id="va-answer" class="muted text-sm"></div>
+  `;
+  openModal({
+    title: "Voice Medical Record Assistant",
+    subtitle: "Ask questions about your authorized medical history.",
+    body, submitLabel: "Ask", wide: true,
+    onMount: ({ overlay }) => {
+      const status = $("#va-status", overlay);
+      const ta = $("#va-question", overlay);
+      let rec = null;
+      $("#va-start", overlay).addEventListener("click", () => {
+        if (!speechSupported()) { status.textContent = "Speech recognition not supported."; return; }
+        const lang = $("#va-lang", overlay).value;
+        rec = createRecognizer(lang);
+        if (!rec) { status.textContent = "Unavailable."; return; }
+        rec.onresult = (e) => {
+          let txt = "";
+          for (let i = e.resultIndex; i < e.results.length; i++) txt += e.results[i][0].transcript;
+          ta.value += (ta.value ? " " : "") + txt;
+        };
+        rec.onerror = (e) => { status.textContent = "Error: " + e.error; };
+        rec.onend = () => { status.textContent = "Stopped."; };
+        try { rec.start(); status.textContent = "Recording..."; } catch (e) { status.textContent = "Could not start: " + e.message; }
+      });
+      $("#va-stop", overlay).addEventListener("click", () => { if (rec) { rec.stop(); rec = null; status.textContent = "Stopped."; } });
+    },
+    onSubmit: async ({ overlay }) => {
+      const lang = $("#va-lang", overlay).value.split("-")[0];
+      const question = $("#va-question", overlay).value.trim();
+      if (!question) throw new ApiError("Question is required.", 400);
+      const res = await api("/api/v1/voice/ask", { method: "POST", body: { language: lang, question } });
+      const a = res.json.answer || {};
+      const ansEl = $("#va-answer", overlay);
+      if (ansEl) {
+        ansEl.innerHTML = `<div style="white-space:pre-wrap">${esc(a.answer || "")}</div>` +
+          (a.sources?.length ? `<div class="muted text-sm" style="margin-top:8px">Sources: ${esc(a.sources.join(", "))}</div>` : "") +
+          (a.missing_information?.length ? `<div class="muted text-sm">Missing: ${esc(a.missing_information.join(", "))}</div>` : "") +
+          `<div class="muted text-sm">${esc(a.disclaimer || "")}</div>`;
+      }
+      // optional TTS
+      if (window.speechSynthesis && a.answer) {
+        const u = new SpeechSynthesisUtterance(a.answer);
+        u.lang = $("#va-lang", overlay).value;
+        window.speechSynthesis.speak(u);
+      }
+    },
+  });
+}
+
 /* ------------------------------ review modal ------------------------- */
 function openReviewModal(doc, onDone) {
   const body = `
@@ -1834,7 +1970,7 @@ async function renderDocuments(_id, query) {
     : "Document metadata across the platform. Clinical files stay private to treating doctors, reviewers and the patient.";
 
   setView(`
-    ${pageHead(title, sub, isDoctor ? `<button class="btn btn-primary" data-action="upload-doc">${icon("upload", 16)} Upload document</button> <button class="btn btn-secondary" data-action="smart-scan">${icon("camera", 16)} Smart Scan</button>` : "")}
+    ${pageHead(title, sub, isDoctor ? `<button class="btn btn-primary" data-action="upload-doc">${icon("upload", 16)} Upload document</button> <button class="btn btn-secondary" data-action="smart-scan">${icon("camera", 16)} Smart Scan</button> <button class="btn btn-secondary" data-action="voice-dictate">${icon("mic", 16)} Voice Dictation</button>` : "")}
     <div class="card">
       <div class="toolbar">
         <div class="chip-row" id="doc-chips">
@@ -1968,6 +2104,16 @@ async function renderDocuments(_id, query) {
         guard(async () => {
           if (!patients) patients = (await api("/api/v1/patients")).patients;
           openSmartScanModal({ patients, onDone: () => renderDocuments() });
+        })
+      );
+    }
+    const vdBtn = $('[data-action="voice-dictate"]');
+    if (vdBtn) {
+      vdBtn.addEventListener(
+        "click",
+        guard(async () => {
+          if (!patients) patients = (await api("/api/v1/patients")).patients;
+          openVoiceDictationModal({ patients, onDone: () => renderDocuments() });
         })
       );
     }
@@ -2816,6 +2962,7 @@ async function loadSummary(patientId, patients) {
           <div class="card-sub">${esc(statusLabel)}${latest?.generated_at ? ` · Generated ${fmtDate(latest.generated_at)}` : ""}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${state.user.role === "patient" ? `<button class="btn btn-secondary" id="voice-assistant-btn">${icon("mic", 16)} Voice Assistant</button>` : ""}
           <button class="btn btn-primary" id="generate-summary">${icon("sparkles", 16)} ${latest ? "Regenerate" : "Generate"} summary</button>
           ${latest ? `<button class="btn btn-secondary" id="export-summary-pdf">${icon("download", 16)} Export PDF</button>` : ""}
           ${latest && canVerify && !latest.stale ? `<button class="btn btn-secondary" id="verify-summary">${icon("check", 16)} Verify</button>` : ""}
@@ -3000,6 +3147,10 @@ async function loadSummary(patientId, patients) {
         toast(err.message || "Verification failed.", "error");
       }
     });
+  }
+  const vaBtn = document.getElementById("voice-assistant-btn");
+  if (vaBtn) {
+    vaBtn.addEventListener("click", () => openVoiceAssistantModal(patientId));
   }
 }
 

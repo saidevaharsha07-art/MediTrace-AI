@@ -1432,6 +1432,66 @@ route("POST", "/api/v1/patients/:id/summaries/:summaryId/verify", async ({ req, 
   return json({ ok: true });
 });
 
+route("POST", "/api/v1/voice/dictate", async ({ req, user }) => {
+  if (!user) return fail("Not signed in.", 401);
+  if (user.role !== "doctor") return fail("Only doctors can use clinical dictation.", 403);
+  const body = await readJson(req).catch(() => ({}));
+  const patientId = Number(body?.patient_id);
+  const language = String(body?.language || "en").slice(0, 8);
+  const transcript = String(body?.transcript || "").slice(0, 20000);
+  if (!patientId) return fail("Patient is required.");
+  if (!transcript.trim()) return fail("Transcript is required.");
+  const access = canAccessPatient(user, patientId);
+  if (!access.ok) return fail(access.error, access.status);
+  const aiDir = join(import.meta.dir, "ai-service");
+  const cookie = req.headers.get("cookie") || "";
+  const csrfToken = parseCookies(req)[CSRF_COOKIE] || "";
+  const child = Bun.spawn(["python", "-m", "services.voice_cli"], {
+    cwd: aiDir,
+    env: { ...process.env, VOICE_MODE: "dictate", VOICE_LANGUAGE: language, VOICE_TRANSCRIPT: transcript, PATIENT_ID: String(patientId), MEDITRACE_BASE_URL: `http://127.0.0.1:${PORT}`, MEDITRACE_COOKIE: cookie, MEDITRACE_CSRF: csrfToken },
+    stdout: "pipe", stderr: "pipe",
+  });
+  const timer = setTimeout(() => { try { child.kill(); } catch {} }, 120000);
+  const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  clearTimeout(timer);
+  if (exitCode !== 0) return fail("Voice dictation failed.", 500);
+  let result; try { result = JSON.parse(stdout); } catch { return fail("Invalid voice response.", 500); }
+  if (result && result.error) return fail(String(result.error), 502);
+  // persist
+  const now = nowIso();
+  db.prepare(`INSERT INTO voice_notes (patient_id, user_id, role, mode, language, transcript, structured_json, status, created_at) VALUES (?, ?, 'doctor', 'dictation', ?, ?, ?, 'draft', ?)`).run(patientId, user.id, language, transcript, JSON.stringify(result), now);
+  logAudit({ user, action: "voice_dictation", entity: "patient", entityId: patientId, details: `Doctor voice dictation (${language}).`, ip: clientIp(req) });
+  return json({ note: result });
+});
+
+route("POST", "/api/v1/voice/ask", async ({ req, user }) => {
+  if (!user) return fail("Not signed in.", 401);
+  if (user.role !== "patient") return fail("Only patients can use the voice assistant.", 403);
+  const body = await readJson(req).catch(() => ({}));
+  const language = String(body?.language || "en").slice(0, 8);
+  const question = String(body?.question || "").slice(0, 2000);
+  if (!question.trim()) return fail("Question is required.");
+  const prow = db.query("SELECT id FROM patients WHERE user_id = ?").get(user.id);
+  const patientId = prow ? prow.id : null;
+  if (!patientId) return fail("No patient profile.", 403);
+  const aiDir = join(import.meta.dir, "ai-service");
+  const cookie = req.headers.get("cookie") || "";
+  const csrfToken = parseCookies(req)[CSRF_COOKIE] || "";
+  const child = Bun.spawn(["python", "-m", "services.voice_cli"], {
+    cwd: aiDir,
+    env: { ...process.env, VOICE_MODE: "ask", VOICE_LANGUAGE: language, VOICE_QUESTION: question, PATIENT_ID: String(patientId), MEDITRACE_BASE_URL: `http://127.0.0.1:${PORT}`, MEDITRACE_COOKIE: cookie, MEDITRACE_CSRF: csrfToken },
+    stdout: "pipe", stderr: "pipe",
+  });
+  const timer = setTimeout(() => { try { child.kill(); } catch {} }, 120000);
+  const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  clearTimeout(timer);
+  if (exitCode !== 0) return fail("Voice assistant failed.", 500);
+  let result; try { result = JSON.parse(stdout); } catch { return fail("Invalid voice response.", 500); }
+  if (result && result.error) return fail(String(result.error), 502);
+  logAudit({ user, action: "voice_question", entity: "patient", entityId: patientId, details: `Patient voice question (${language}).`, ip: clientIp(req) });
+  return json({ answer: result });
+});
+
 route("GET", "/api/v1/patients/:id/summaries/:summaryId/pdf", ({ user, params, req }) => {
   if (!user) return fail("Not signed in.", 401);
   const id = Number(params.id);
