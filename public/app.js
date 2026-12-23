@@ -2,7 +2,7 @@
    MediTrace — single-page application
    ===================================================================== */
 
-const state = { user: null, current: null, demoMode: false, privacyNoticeVersion: "2026-12-20" };
+const state = { user: null, current: null, demoMode: false, privacyNoticeVersion: "2026-12-20", summaryViewVersionId: null };
 
 /* ------------------------------ tiny helpers ------------------------- */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -2409,6 +2409,7 @@ async function renderSummary() {
   if (select) {
     select.addEventListener("change", () => {
       state.summaryPatientId = Number(select.value);
+      state.summaryViewVersionId = null;
       renderSummary();
     });
   }
@@ -2425,6 +2426,7 @@ async function loadSummary(patientId, patients) {
   if (root) root.innerHTML = `<div class="loading-block"><span class="loader"></span><span>Loading summary…</span></div>`;
 
   let patient = null;
+  let versions = [];
   let latest = null;
   try {
     const detail = await api(`/api/v1/patients/${patientId}`);
@@ -2434,11 +2436,18 @@ async function loadSummary(patientId, patients) {
     return;
   }
   try {
-    const res = await api(`/api/v1/patients/${patientId}/summaries/latest`);
-    latest = res.summary;
+    const res = await api(`/api/v1/patients/${patientId}/summaries`);
+    versions = res.json.summaries || [];
   } catch {
-    latest = null;
+    versions = [];
   }
+  if (state.summaryViewVersionId && !versions.some((v) => v.id === state.summaryViewVersionId)) {
+    state.summaryViewVersionId = null;
+  }
+  latest = state.summaryViewVersionId
+    ? (versions.find((v) => v.id === state.summaryViewVersionId) || versions[0] || null)
+    : (versions[0] || null);
+  if (latest) state.summaryViewVersionId = latest.id;
 
   const canVerify = state.user.role === "admin" || state.user.role === "doctor";
   const content = latest?.content || null;
@@ -2467,6 +2476,20 @@ async function loadSummary(patientId, patients) {
       </div>
       ${latest ? `<div class="info-banner">${icon("shield", 17)}<span>AI-generated content. Not medical advice. Requires clinician verification.</span></div>` : `<div class="info-banner">${icon("info", 17)}<span>No summary has been generated yet. Authorized data is used; restricted documents are excluded.</span></div>`}
     </div>
+
+    ${versions.length ? `
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><div><div class="card-title">Version history</div><div class="card-sub">Open a previous version without overwriting the current one</div></div></div>
+        <div class="field">
+          <label for="summary-version">Version</label>
+          <select id="summary-version">${versions.map((v) => {
+            const st = v.stale ? "Stale" : v.status === "verified" ? "Verified" : "Unverified";
+            return `<option value="${v.id}" ${latest && v.id === latest.id ? "selected" : ""}>Version ${v.version} · ${fmtDate(v.generated_at)} · ${st}</option>`;
+          }).join("")}</select>
+        </div>
+        <div class="a-meta" style="margin-top:8px">Viewing a previous version does not change or overwrite the latest version.</div>
+      </div>
+    ` : ""}
 
     ${content ? `
       <div class="card" style="margin-top:16px">
@@ -2540,6 +2563,14 @@ async function loadSummary(patientId, patients) {
     ` : ""}
   `;
 
+  const versionSelect = document.getElementById("summary-version");
+  if (versionSelect) {
+    versionSelect.addEventListener("change", () => {
+      state.summaryViewVersionId = Number(versionSelect.value);
+      loadSummary(patientId, patients);
+    });
+  }
+
   const genBtn = document.getElementById("generate-summary");
   if (genBtn) {
     genBtn.addEventListener("click", async () => {
@@ -2549,6 +2580,7 @@ async function loadSummary(patientId, patients) {
       try {
         await api(`/api/v1/patients/${patientId}/summaries/generate`, { method: "POST", body: { force: true } });
         toast("Summary generated.");
+        state.summaryViewVersionId = null;
         await loadSummary(patientId, patients);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) return sessionExpired();

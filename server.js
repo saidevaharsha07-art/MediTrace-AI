@@ -406,7 +406,13 @@ function buildSummaryPdf(patient, row, content) {
   for (const x of (content.conflicting_information || [])) lines.push(`- ${x}`);
   lines.push("");
   lines.push("Source references:");
-  for (const s of (content.sources || [])) lines.push(`- Doc ${s.document_id || ""}: ${s.document_name || ""} p.${s.page || ""} [${s.verification_status || ""}]`);
+  for (const s of (content.sources || [])) {
+    const docLabel = s.document_name || "Unknown document";
+    const docId = s.document_id != null ? s.document_id : "n/a";
+    const pageLabel = (s.page != null && s.page !== "") ? `Page: ${s.page}` : "Page: not available";
+    const statusLabel = s.verification_status || "unverified";
+    lines.push(`- Doc ${docId}: ${docLabel} | ${pageLabel} | Status: ${statusLabel}`);
+  }
   lines.push("");
   lines.push(content.disclaimer || "AI-generated content. Not medical advice. Requires clinician verification.");
 

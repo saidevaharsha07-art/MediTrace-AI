@@ -155,6 +155,47 @@ try {
   const summaryData = await api(patient, "GET", `/api/v1/patients/${patientId}/summary`);
   const docs = summaryData.json.documents || [];
   check("patient summary data excludes high sensitivity", !docs.some((d) => String(d.sensitivity).toLowerCase() === "high"));
+
+  // PDF source-reference formatting regression test.
+  const contentWithSources = {
+    patient_overview: { identity: "Test Patient", record_id: "1", total_visits: 0 },
+    visit_timeline: [],
+    medical_history: {},
+    medications: {},
+    investigations: {},
+    sources: [
+      { document_id: 1, document_name: "Lab report", page: 3, verification_status: "approved", evidence_type: "document", quotation: "HbA1c 7.2%" },
+      { document_id: 2, document_name: "Consult note", page: null, verification_status: "pending", evidence_type: "document", quotation: "" },
+    ],
+    missing_information: [],
+    conflicting_information: [],
+    disclaimer: "AI-generated content.",
+  };
+  const db2 = new Database(DB_PATH);
+  db2.prepare(`INSERT INTO patient_summaries (patient_id, version, content_json, generated_at, generated_by, source_record_ids, source_document_ids, source_hash, status, stale, created_at) VALUES (?, 2, ?, ?, NULL, '[]', '[]', 'hash2', 'unverified', 0, ?)`).run(patientId, JSON.stringify(contentWithSources), now, now);
+  const pdfSummaryRow = db2.query("SELECT id FROM patient_summaries WHERE patient_id = ? ORDER BY version DESC LIMIT 1").get(patientId);
+  db2.close();
+  const pdfRes2 = await fetch(`http://127.0.0.1:${PORT}/api/v1/patients/${patientId}/summaries/${pdfSummaryRow.id}/pdf`, { headers: { Cookie: patient.cookie } });
+  check("pdf export with sources ok", pdfRes2.status === 200, `status=${pdfRes2.status}`);
+  const pdfBuf = await pdfRes2.arrayBuffer();
+  const pdfText = new TextDecoder("latin1").decode(pdfBuf);
+  check("pdf contains document name", pdfText.includes("Lab report"));
+  check("pdf contains validated page number", pdfText.includes("Page: 3"));
+  check("pdf does not fabricate page for missing", !pdfText.includes("Page: 3") || pdfText.includes("Page: not available"));
+  check("pdf contains not available for missing page", pdfText.includes("Page: not available"));
+  check("pdf status in own field", pdfText.includes("Status: approved") && pdfText.includes("Status: pending"));
+  check("pdf no malformed p. status", !pdfText.includes("p. [approved]") && !pdfText.includes("p. [pending]"));
+
+  // Version history regression tests.
+  const vlist = await api(patient, "GET", `/api/v1/patients/${patientId}/summaries`);
+  check("version list ok", vlist.status === 200, `status=${vlist.status}`);
+  check("version list has multiple versions", (vlist.json.summaries || []).length >= 2);
+  const versions = vlist.json.summaries || [];
+  const oldVer = versions.find((v) => v.version === 1);
+  check("old version retrievable", !!oldVer);
+  // opening old version via list does not overwrite latest
+  const latestAfter = await api(patient, "GET", `/api/v1/patients/${patientId}/summaries/latest`);
+  check("latest unchanged after viewing old", latestAfter.json.summary?.version >= 2);
 } catch (e) {
   fail++; failures.push(String(e));
   console.log("ERROR:", e);
