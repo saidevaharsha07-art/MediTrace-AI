@@ -1869,6 +1869,11 @@ route("POST", "/api/v1/documents", async ({ req, user }) => {
   if (plain.length === 0) return fail("The file is empty.");
   const realMime = sniffMime(plain);
   if (!realMime) return fail("The file content does not match a supported format. Upload a valid PDF, PNG, JPEG or WebP file.");
+  if (realMime === "application/pdf") {
+    const head = plain.subarray(0, 5).toString("latin1");
+    const tail = plain.subarray(Math.max(0, plain.length - 1024)).toString("latin1");
+    if (head !== "%PDF-" || !tail.includes("%%EOF")) return fail("The PDF file is corrupted or incomplete.");
+  }
 
   const digest = checksum(plain);
   const enc = encryptBuffer(plain);

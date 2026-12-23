@@ -9,6 +9,6 @@
     "backup": "bun scripts/backup.js",
     "restore": "bun scripts/restore.js",
     "rotate-key": "bun scripts/rotate-key.js",
-    "test": "bun tests/e2e.mjs && bun tests/audit-retention.mjs && bun tests/security.mjs && bun tests/sensitivity.mjs && bun tests/healthcare-summary.mjs && bun tests/voice-report.mjs && bun tests/voice-report-integration.mjs"
+    "test": "bun tests/e2e.mjs && bun tests/audit-retention.mjs && bun tests/security.mjs && bun tests/sensitivity.mjs && bun tests/healthcare-summary.mjs && bun tests/voice-report.mjs && bun tests/voice-report-integration.mjs && bun tests/smart-scan-pdf.mjs"
   }
 }

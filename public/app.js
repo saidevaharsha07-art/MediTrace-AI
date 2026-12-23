@@ -1008,6 +1008,7 @@ async function openSmartScanModal({ patients, onDone }) {
     body,
     submitLabel: "Upload scanned document",
     wide: true,
+    onClose: () => { if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; } },
     onMount: ({ overlay }) => {
       const video = $("#ss-video", overlay);
       const msg = $("#ss-cam-msg", overlay);
@@ -1122,6 +1123,7 @@ async function openSmartScanModal({ patients, onDone }) {
           jpegBytes.push(arr);
         }
         const pdfBytes = buildPdfFromJpegs(jpegBytes);
+        if (!pdfBytes) throw new ApiError("Could not generate the PDF. Please retry.", 500);
         blob = new Blob([pdfBytes], { type: "application/pdf" });
         fileName = "scanned.pdf";
         mime = "application/pdf";
@@ -1144,72 +1146,98 @@ async function openSmartScanModal({ patients, onDone }) {
 
 function jpegDimensions(bytes) {
   // Parse SOF marker to get width/height.
+  if (!bytes || bytes.length < 10) return { w: 0, h: 0 };
   let i = 2;
-  while (i < bytes.length) {
+  while (i < bytes.length - 9) {
     if (bytes[i] !== 0xff) { i++; continue; }
     const marker = bytes[i + 1];
     if (marker === 0xc0 || marker === 0xc2) {
       const h = (bytes[i + 5] << 8) | bytes[i + 6];
       const w = (bytes[i + 7] << 8) | bytes[i + 8];
-      return { w, h };
+      if (w > 0 && h > 0) return { w, h };
     }
+    if (marker === 0xd8 || marker === 0xd9) { i++; continue; }
     const segLen = (bytes[i + 2] << 8) | bytes[i + 3];
+    if (segLen < 2) { i++; continue; }
     i += 2 + segLen;
   }
-  return { w: 640, h: 480 };
+  return { w: 0, h: 0 };
 }
 
+function concatBytes(arrays) {
+  let total = 0;
+  for (const a of arrays) total += a.length;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const a of arrays) { out.set(a, off); off += a.length; }
+  return out;
+}
+
+function strBytes(s) { return new TextEncoder().encode(s); }
+
 function buildPdfFromJpegs(jpegArrays) {
-  // Minimal PDF with one page per JPEG image.
+  // Binary-safe minimal PDF with one page per JPEG, preserving aspect ratio.
+  if (!Array.isArray(jpegArrays) || jpegArrays.length === 0) return null;
+  for (const j of jpegArrays) {
+    if (!j || j.length < 100) return null;
+  }
+  const PAGE_W = 612, PAGE_H = 792;
   const objs = [];
-  objs.push({ num: 1, body: "<< /Type /Catalog /Pages 2 0 R >>" });
-  const pageObjNums = [];
-  const contentObjNums = [];
-  const imageObjNums = [];
+  objs.push({ num: 1, data: strBytes("<< /Type /Catalog /Pages 2 0 R >>") });
+  const pageObjNums = [], contentObjNums = [], imageObjNums = [];
   let next = 3;
-  // reserve pages parent = 2
   for (let i = 0; i < jpegArrays.length; i++) {
     imageObjNums.push(next++);
     contentObjNums.push(next++);
     pageObjNums.push(next++);
   }
   const kids = pageObjNums.map((n) => `${n} 0 R`).join(" ");
-  objs.push({ num: 2, body: `<< /Type /Pages /Kids [${kids}] /Count ${jpegArrays.length} >>` });
-  // font not needed
+  objs.push({ num: 2, data: strBytes(`<< /Type /Pages /Kids [${kids}] /Count ${jpegArrays.length} >>`) });
+
   for (let i = 0; i < jpegArrays.length; i++) {
     const imgNum = imageObjNums[i];
     const contentNum = contentObjNums[i];
     const pageNum = pageObjNums[i];
     const jpeg = jpegArrays[i];
     const dims = jpegDimensions(jpeg);
-    let binStr = "";
-    const chunk = 8192;
-    for (let k = 0; k < jpeg.length; k += chunk) {
-      binStr += String.fromCharCode.apply(null, jpeg.subarray(k, k + chunk));
-    }
-    objs.push({ num: imgNum, body: `<< /Type /XObject /Subtype /Image /Width ${dims.w} /Height ${dims.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n${binStr}\nendstream` });
-    // We don't know dimensions; use 640x480 placeholder. Better: read from image. Skip for now.
-    const content = `q\n612 0 0 792 0 0 cm\n/Img${i} Do\nQ`;
-    objs.push({ num: contentNum, body: `<< /Length ${content.length} >>\nstream\n${content}\nendstream` });
-    objs.push({ num: pageNum, body: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Img${i} ${imgNum} 0 R >> >> /Contents ${contentNum} 0 R >>` });
+    const iw = dims.w || 640, ih = dims.h || 480;
+    // scale to fit page preserving aspect ratio
+    const scale = Math.min(PAGE_W / iw, PAGE_H / ih);
+    const dw = iw * scale, dh = ih * scale;
+    const tx = (PAGE_W - dw) / 2, ty = (PAGE_H - dh) / 2;
+    const content = `q\n${dw.toFixed(2)} 0 0 ${dh.toFixed(2)} ${tx.toFixed(2)} ${ty.toFixed(2)} cm\n/Img${i} Do\nQ\n`;
+    // image XObject
+    const header = strBytes(`<< /Type /XObject /Subtype /Image /Width ${iw} /Height ${ih} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`);
+    const footer = strBytes("\nendstream");
+    const imgData = concatBytes([header, jpeg, footer]);
+    objs.push({ num: imgNum, data: imgData });
+    objs.push({ num: contentNum, data: strBytes(`<< /Length ${content.length} >>\nstream\n${content}endstream`) });
+    objs.push({ num: pageNum, data: strBytes(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /XObject << /Img${i} ${imgNum} 0 R >> >> /Contents ${contentNum} 0 R >>`) });
   }
   objs.sort((a, b) => a.num - b.num);
-  let pdf = "%PDF-1.4\n";
+  // Build final bytes with xref offsets
+  const parts = [];
   const offsetMap = {};
+  let pdf = strBytes("%PDF-1.4\n");
+  // We'll accumulate into a single Uint8Array via array of chunks
+  const chunks = [strBytes("%PDF-1.4\n")];
+  let currentLen = chunks[0].length;
   for (const o of objs) {
-    offsetMap[o.num] = pdf.length;
-    pdf += `${o.num} 0 obj\n${o.body}\nendobj\n`;
+    offsetMap[o.num] = currentLen;
+    const objBytes = concatBytes([strBytes(`${o.num} 0 obj\n`), o.data, strBytes("\nendobj\n")]);
+    chunks.push(objBytes);
+    currentLen += objBytes.length;
   }
-  const xrefPos = pdf.length;
+  const xrefPos = currentLen;
   const maxNum = objs[objs.length - 1].num;
-  pdf += `xref\n0 ${maxNum + 1}\n`;
-  pdf += "0000000000 65535 f \n";
+  let xref = `xref\n0 ${maxNum + 1}\n0000000000 65535 f \n`;
   for (let n = 1; n <= maxNum; n++) {
-    if (offsetMap[n] != null) pdf += `${String(offsetMap[n]).padStart(10, "0")} 00000 n \n`;
-    else pdf += "0000000000 65535 f \n";
+    if (offsetMap[n] != null) xref += `${String(offsetMap[n]).padStart(10, "0")} 00000 n \n`;
+    else xref += "0000000000 65535 f \n";
   }
-  pdf += `trailer\n<< /Size ${maxNum + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
-  return new TextEncoder().encode(pdf);
+  const trailer = `trailer\n<< /Size ${maxNum + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  chunks.push(strBytes(xref + trailer));
+  return concatBytes(chunks);
 }
 
 /* ------------------------------ voice helpers ------------------------ */
