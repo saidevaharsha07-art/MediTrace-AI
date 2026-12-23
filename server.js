@@ -54,8 +54,35 @@ db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(new Date().toISOStri
 /* ------------------------------------------------------------------ */
 /* Structured logging                                                  */
 /* ------------------------------------------------------------------ */
+const LOG_ALLOWLIST = new Set([
+  "ts", "level", "msg", "requestId", "method", "path", "status", "durationMs", "ip",
+  "service", "env", "host", "port", "database", "seedMode", "demoMode", "trustProxy",
+  "documentEncryption", "secureCookies", "signal", "error", "action", "entity", "entityId",
+  "documentId", "patientId", "reportId", "summaryId", "version", "attempt", "model", "kind", "code",
+]);
+function sanitizeErrorValue(v) {
+  if (v == null) return v;
+  if (typeof v === "string") {
+    // Never include raw stacks or input-derived text; keep a short, generic category.
+    return v.split("\n")[0].slice(0, 200);
+  }
+  if (v instanceof Error) return (v.name || "Error") + ": " + String(v.message || "").slice(0, 200);
+  return String(v).slice(0, 200);
+}
+function safeLogFields(fields = {}) {
+  const out = {};
+  for (const [k, v] of Object.entries(fields || {})) {
+    if (!LOG_ALLOWLIST.has(k)) continue;
+    if (k === "error") out[k] = sanitizeErrorValue(v);
+    else if (typeof v === "string") out[k] = v.slice(0, 500);
+    else if (typeof v === "number" || typeof v === "boolean" || v === null) out[k] = v;
+    // Drop objects/arrays by default to avoid leaking nested PHI.
+  }
+  return out;
+}
 function logLine(level, msg, fields = {}) {
-  const line = JSON.stringify({ ts: new Date().toISOString(), level, msg, ...fields });
+  const safe = safeLogFields(fields);
+  const line = JSON.stringify({ ts: new Date().toISOString(), level, msg, ...safe });
   if (level === "error") console.error(line);
   else console.log(line);
 }
@@ -2249,7 +2276,7 @@ const server = Bun.serve({
         requestId,
         method: req.method,
         path: pathname,
-        error: String(err?.stack || err),
+        error: err?.name || "Error",
       });
       const body = { error: "Something went wrong on the server. Please try again.", requestId };
       return finalize(json(body, 500), req, setCsrf);
@@ -2291,8 +2318,8 @@ function shutdown(signal) {
 }
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
-process.on("unhandledRejection", (err) => logLine("error", "unhandled_rejection", { error: String(err?.stack || err) }));
+process.on("unhandledRejection", (err) => logLine("error", "unhandled_rejection", { error: err?.name || "Error" }));
 process.on("uncaughtException", (err) => {
-  logLine("error", "uncaught_exception", { error: String(err?.stack || err) });
+  logLine("error", "uncaught_exception", { error: err?.name || "Error" });
   shutdown("uncaughtException");
 });

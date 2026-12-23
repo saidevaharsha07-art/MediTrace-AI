@@ -286,14 +286,10 @@ class GeminiClient:
             return None
 
     def _log_failure(self, model: str, attempt: int, kind: str, exc: Exception) -> None:
-        text = str(exc)
-        if self.api_key:
-            text = text.replace(self.api_key, "[redacted]")
-        text = " ".join(text.split())[:300]
         code = getattr(exc, "code", None)
         logger.warning(
             "gemini_call_failed model=%s attempt=%d kind=%s code=%s error=%s",
-            model, attempt, kind, code, text,
+            model, attempt, kind, code, type(exc).__name__,
         )
 
     @staticmethod

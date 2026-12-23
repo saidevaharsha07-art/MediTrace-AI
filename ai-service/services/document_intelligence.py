@@ -27,7 +27,7 @@ def extract_pdf_text(data: bytes) -> str:
         doc.close()
         return text
     except Exception as exc:  # noqa: BLE001
-        logger.warning("pdf_extract_failed: %s", exc)
+        logger.warning("pdf_extract_failed: %s", type(exc).__name__)
         return ""
 
 

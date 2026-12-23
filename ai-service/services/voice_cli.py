@@ -103,7 +103,7 @@ def main():
             data["original_transcript"] = transcript
             print(json.dumps(data))
         except Exception as e:
-            print(json.dumps({"error": str(e)}))
+            print(json.dumps({"error": type(e).__name__}))
     elif mode == "ask":
         from services.healthcare_summary import build_patient_context
         try:
@@ -124,7 +124,7 @@ def main():
             data = ans.model_dump() if hasattr(ans, "model_dump") else dict(ans)
             print(json.dumps(data))
         except Exception as e:
-            print(json.dumps({"error": str(e)}))
+            print(json.dumps({"error": type(e).__name__}))
     elif mode == "structure_report":
         from gemini.prompts import SYSTEM_GUARD
         prompt = (
@@ -140,7 +140,7 @@ def main():
             data["original_transcript"] = transcript
             print(json.dumps(data))
         except Exception as e:
-            print(json.dumps({"error": str(e)}))
+            print(json.dumps({"error": type(e).__name__}))
     else:
         print(json.dumps({"error": "unknown mode"}))
 
