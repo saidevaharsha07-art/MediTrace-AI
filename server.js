@@ -24,7 +24,7 @@ const SESSION_DAYS = 7;
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ALLOWED_MIME = new Set(["application/pdf", "image/png", "image/jpeg", "image/webp"]);
 const ROLES = ["admin", "doctor", "reviewer", "patient"];
-const DOC_TYPES = ["Lab Report", "Prescription", "Imaging", "Discharge Summary", "Consultation Note", "Other"];
+const DOC_TYPES = ["Lab Report", "Prescription", "Imaging", "Discharge Summary", "Consultation Note", "Admission Record", "Surgery/Procedure Report", "Other"];
 const BLOOD_GROUPS = ["", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 
 const SESSION_IDLE_HOURS = Number(process.env.SESSION_IDLE_HOURS || 12);

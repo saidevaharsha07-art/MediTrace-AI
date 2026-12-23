@@ -98,6 +98,7 @@ const ICONS = {
   activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
   back: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
   refresh: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15"/>',
+  camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
   info: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
   stethoscope: '<path d="M4 3v6a5 5 0 0 0 10 0V3"/><path d="M9 14v3a5 5 0 0 0 10 0v-2"/><circle cx="19" cy="12" r="2"/>',
 };
@@ -956,6 +957,260 @@ async function openUploadModal({ patients, presetPatientId = null, onDone }) {
   });
 }
 
+/* ------------------------------ smart scan modal --------------------- */
+async function openSmartScanModal({ patients, onDone }) {
+  if (!patients?.length) {
+    toast("Register or get assigned to a patient before scanning documents.", "error");
+    return;
+  }
+  const selected = patients[0].id;
+  // state for scanned pages: array of { canvas, rotation }
+  const pages = [];
+  let stream = null;
+  let facingMode = "environment";
+
+  const body = `
+    <div class="field"><label for="ss-patient">Patient *</label><select id="ss-patient">${patients.map((p) => `<option value="${p.id}">${esc(p.full_name)} · ${patientCode(p.id)}</option>`).join("")}</select></div>
+    <div class="field"><label for="ss-type">Document type *</label><select id="ss-type">${options(DOC_TYPES, "Lab Report")}</select></div>
+    <div class="field"><label for="ss-title">Document title *</label><input id="ss-title" type="text" placeholder="e.g. Scanned report" required /></div>
+    <div class="field">
+      <label>Camera</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <button type="button" class="btn btn-primary btn-sm" id="ss-open-cam">${icon("camera",14)} Open camera</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="ss-switch-cam">${icon("refresh",14)} Switch camera</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="ss-capture">${icon("camera",14)} Capture page</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="ss-stop-cam">Stop camera</button>
+      </div>
+      <video id="ss-video" autoplay playsinline style="width:100%;max-height:320px;background:#000;border-radius:8px;display:none"></video>
+      <div id="ss-cam-msg" class="muted text-sm"></div>
+    </div>
+    <div class="field">
+      <label>Upload existing image</label>
+      <input id="ss-file" type="file" accept="image/png,image/jpeg,image/webp" multiple />
+    </div>
+    <div class="field">
+      <label>Captured pages (<span id="ss-count">0</span>)</label>
+      <div id="ss-thumbs" style="display:flex;gap:8px;flex-wrap:wrap"></div>
+    </div>
+    <div class="field">
+      <label>Enhancement</label>
+      <div style="display:flex;gap:12px;flex-wrap:wrap">
+        <label class="muted text-sm">Brightness <input type="range" id="ss-bright" min="50" max="150" value="100" /></label>
+        <label class="muted text-sm">Contrast <input type="range" id="ss-contrast" min="50" max="150" value="100" /></label>
+      </div>
+    </div>
+  `;
+
+  openModal({
+    title: "Smart Scan",
+    subtitle: "Capture or upload medical document pages, then upload securely.",
+    body,
+    submitLabel: "Upload scanned document",
+    wide: true,
+    onMount: ({ overlay }) => {
+      const video = $("#ss-video", overlay);
+      const msg = $("#ss-cam-msg", overlay);
+      const thumbs = $("#ss-thumbs", overlay);
+      const countEl = $("#ss-count", overlay);
+
+      function renderThumbs() {
+        thumbs.innerHTML = pages.map((p, i) => `
+          <div style="position:relative;border:1px solid var(--border);border-radius:6px;padding:4px">
+            <img src="${p.canvas.toDataURL('image/png')}" style="width:90px;height:120px;object-fit:contain;transform:rotate(${p.rotation}deg)" />
+            <div class="muted text-sm" style="text-align:center">Page ${i + 1}</div>
+            <div style="display:flex;gap:4px;justify-content:center;margin-top:4px">
+              <button type="button" class="btn btn-secondary btn-sm" data-rot="${i}">Rotate</button>
+              <button type="button" class="btn btn-danger btn-sm" data-del="${i}">Delete</button>
+              ${i > 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-up="${i}">Up</button>` : ""}
+              ${i < pages.length - 1 ? `<button type="button" class="btn btn-secondary btn-sm" data-down="${i}">Down</button>` : ""}
+            </div>
+          </div>`).join("");
+        countEl.textContent = pages.length;
+        thumbs.querySelectorAll("[data-rot]").forEach((b) => b.addEventListener("click", () => { pages[Number(b.dataset.rot)].rotation = (pages[Number(b.dataset.rot)].rotation + 90) % 360; renderThumbs(); }));
+        thumbs.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { pages.splice(Number(b.dataset.del), 1); renderThumbs(); }));
+        thumbs.querySelectorAll("[data-up]").forEach((b) => b.addEventListener("click", () => { const i = Number(b.dataset.up); if (i > 0) { [pages[i-1], pages[i]] = [pages[i], pages[i-1]]; renderThumbs(); } }));
+        thumbs.querySelectorAll("[data-down]").forEach((b) => b.addEventListener("click", () => { const i = Number(b.dataset.down); if (i < pages.length - 1) { [pages[i], pages[i+1]] = [pages[i+1], pages[i]]; renderThumbs(); } }));
+      }
+
+      async function startCam() {
+        try {
+          if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facingMode } } });
+          video.srcObject = stream;
+          video.style.display = "block";
+          msg.textContent = "Camera active.";
+        } catch (e) {
+          msg.textContent = e.name === "NotAllowedError" ? "Camera permission denied." : "Camera unavailable.";
+          video.style.display = "none";
+        }
+      }
+      $("#ss-open-cam", overlay).addEventListener("click", startCam);
+      $("#ss-switch-cam", overlay).addEventListener("click", () => { facingMode = facingMode === "environment" ? "user" : "environment"; startCam(); });
+      $("#ss-stop-cam", overlay).addEventListener("click", () => { if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; } video.style.display = "none"; msg.textContent = "Camera stopped."; });
+      $("#ss-capture", overlay).addEventListener("click", () => {
+        if (!stream) { msg.textContent = "Open the camera first."; return; }
+        const c = document.createElement("canvas");
+        c.width = video.videoWidth || 640;
+        c.height = video.videoHeight || 480;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(video, 0, 0, c.width, c.height);
+        // apply enhancement
+        const bright = Number($("#ss-bright", overlay).value) / 100;
+        const contrast = Number($("#ss-contrast", overlay).value) / 100;
+        if (bright !== 1 || contrast !== 1) {
+          const img = ctx.getImageData(0, 0, c.width, c.height);
+          for (let i = 0; i < img.data.length; i += 4) {
+            for (let j = 0; j < 3; j++) {
+              let v = img.data[i + j];
+              v = (v - 128) * contrast + 128;
+              v = v * bright;
+              img.data[i + j] = Math.max(0, Math.min(255, v));
+            }
+          }
+          ctx.putImageData(img, 0, 0);
+        }
+        pages.push({ canvas: c, rotation: 0 });
+        renderThumbs();
+      });
+      $("#ss-file", overlay).addEventListener("change", async (e) => {
+        for (const f of e.target.files) {
+          const img = new Image();
+          const url = URL.createObjectURL(f);
+          await new Promise((res) => { img.onload = res; img.src = url; });
+          const c = document.createElement("canvas");
+          c.width = img.width; c.height = img.height;
+          c.getContext("2d").drawImage(img, 0, 0);
+          pages.push({ canvas: c, rotation: 0 });
+          URL.revokeObjectURL(url);
+        }
+        renderThumbs();
+      });
+      renderThumbs();
+    },
+    onSubmit: async ({ close }) => {
+      if (!pages.length) throw new ApiError("Capture at least one page.", 400);
+      const overlay = document.querySelector(".modal-overlay");
+      const patientId = Number($("#ss-patient", overlay).value);
+      const docType = $("#ss-type", overlay).value;
+      const title = $("#ss-title", overlay).value.trim();
+      if (title.length < 2) throw new ApiError("Document title is required.", 400);
+      // Build a single PDF if multiple pages, else upload first page as PNG
+      let blob, fileName, mime;
+      if (pages.length === 1) {
+        blob = await new Promise((res) => pages[0].canvas.toBlob(res, "image/png"));
+        fileName = "scanned.png";
+        mime = "image/png";
+      } else {
+        // Generate PDF with one page per captured image (JPEG embedded)
+        const jpegBytes = [];
+        for (const p of pages) {
+          // rotate
+          const c = document.createElement("canvas");
+          const rot = p.rotation % 360;
+          if (rot === 90 || rot === 270) { c.width = p.canvas.height; c.height = p.canvas.width; }
+          else { c.width = p.canvas.width; c.height = p.canvas.height; }
+          const ctx = c.getContext("2d");
+          ctx.translate(c.width / 2, c.height / 2);
+          ctx.rotate((rot * Math.PI) / 180);
+          ctx.drawImage(p.canvas, -p.canvas.width / 2, -p.canvas.height / 2);
+          const dataUrl = c.toDataURL("image/jpeg", 0.92);
+          const b64 = dataUrl.split(",")[1];
+          const bin = atob(b64);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          jpegBytes.push(arr);
+        }
+        const pdfBytes = buildPdfFromJpegs(jpegBytes);
+        blob = new Blob([pdfBytes], { type: "application/pdf" });
+        fileName = "scanned.pdf";
+        mime = "application/pdf";
+      }
+      const fd = new FormData();
+      fd.append("patient_id", String(patientId));
+      fd.append("record_id", "");
+      fd.append("title", title);
+      fd.append("doc_type", docType);
+      fd.append("file", new File([blob], fileName, { type: mime }));
+      await api("/api/v1/documents", { method: "POST", body: fd });
+      // stop camera
+      if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+      toast("Scanned document uploaded for verification.");
+      close();
+      onDone?.();
+    },
+  });
+}
+
+function jpegDimensions(bytes) {
+  // Parse SOF marker to get width/height.
+  let i = 2;
+  while (i < bytes.length) {
+    if (bytes[i] !== 0xff) { i++; continue; }
+    const marker = bytes[i + 1];
+    if (marker === 0xc0 || marker === 0xc2) {
+      const h = (bytes[i + 5] << 8) | bytes[i + 6];
+      const w = (bytes[i + 7] << 8) | bytes[i + 8];
+      return { w, h };
+    }
+    const segLen = (bytes[i + 2] << 8) | bytes[i + 3];
+    i += 2 + segLen;
+  }
+  return { w: 640, h: 480 };
+}
+
+function buildPdfFromJpegs(jpegArrays) {
+  // Minimal PDF with one page per JPEG image.
+  const objs = [];
+  objs.push({ num: 1, body: "<< /Type /Catalog /Pages 2 0 R >>" });
+  const pageObjNums = [];
+  const contentObjNums = [];
+  const imageObjNums = [];
+  let next = 3;
+  // reserve pages parent = 2
+  for (let i = 0; i < jpegArrays.length; i++) {
+    imageObjNums.push(next++);
+    contentObjNums.push(next++);
+    pageObjNums.push(next++);
+  }
+  const kids = pageObjNums.map((n) => `${n} 0 R`).join(" ");
+  objs.push({ num: 2, body: `<< /Type /Pages /Kids [${kids}] /Count ${jpegArrays.length} >>` });
+  // font not needed
+  for (let i = 0; i < jpegArrays.length; i++) {
+    const imgNum = imageObjNums[i];
+    const contentNum = contentObjNums[i];
+    const pageNum = pageObjNums[i];
+    const jpeg = jpegArrays[i];
+    const dims = jpegDimensions(jpeg);
+    let binStr = "";
+    const chunk = 8192;
+    for (let k = 0; k < jpeg.length; k += chunk) {
+      binStr += String.fromCharCode.apply(null, jpeg.subarray(k, k + chunk));
+    }
+    objs.push({ num: imgNum, body: `<< /Type /XObject /Subtype /Image /Width ${dims.w} /Height ${dims.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n${binStr}\nendstream` });
+    // We don't know dimensions; use 640x480 placeholder. Better: read from image. Skip for now.
+    const content = `q\n612 0 0 792 0 0 cm\n/Img${i} Do\nQ`;
+    objs.push({ num: contentNum, body: `<< /Length ${content.length} >>\nstream\n${content}\nendstream` });
+    objs.push({ num: pageNum, body: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Img${i} ${imgNum} 0 R >> >> /Contents ${contentNum} 0 R >>` });
+  }
+  objs.sort((a, b) => a.num - b.num);
+  let pdf = "%PDF-1.4\n";
+  const offsetMap = {};
+  for (const o of objs) {
+    offsetMap[o.num] = pdf.length;
+    pdf += `${o.num} 0 obj\n${o.body}\nendobj\n`;
+  }
+  const xrefPos = pdf.length;
+  const maxNum = objs[objs.length - 1].num;
+  pdf += `xref\n0 ${maxNum + 1}\n`;
+  pdf += "0000000000 65535 f \n";
+  for (let n = 1; n <= maxNum; n++) {
+    if (offsetMap[n] != null) pdf += `${String(offsetMap[n]).padStart(10, "0")} 00000 n \n`;
+    else pdf += "0000000000 65535 f \n";
+  }
+  pdf += `trailer\n<< /Size ${maxNum + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
+  return new TextEncoder().encode(pdf);
+}
+
 /* ------------------------------ review modal ------------------------- */
 function openReviewModal(doc, onDone) {
   const body = `
@@ -1579,7 +1834,7 @@ async function renderDocuments(_id, query) {
     : "Document metadata across the platform. Clinical files stay private to treating doctors, reviewers and the patient.";
 
   setView(`
-    ${pageHead(title, sub, isDoctor ? `<button class="btn btn-primary" data-action="upload-doc">${icon("upload", 16)} Upload document</button>` : "")}
+    ${pageHead(title, sub, isDoctor ? `<button class="btn btn-primary" data-action="upload-doc">${icon("upload", 16)} Upload document</button> <button class="btn btn-secondary" data-action="smart-scan">${icon("camera", 16)} Smart Scan</button>` : "")}
     <div class="card">
       <div class="toolbar">
         <div class="chip-row" id="doc-chips">
@@ -1706,6 +1961,16 @@ async function renderDocuments(_id, query) {
         openUploadModal({ patients, onDone: () => renderDocuments() });
       })
     );
+    const scanBtn = $('[data-action="smart-scan"]');
+    if (scanBtn) {
+      scanBtn.addEventListener(
+        "click",
+        guard(async () => {
+          if (!patients) patients = (await api("/api/v1/patients")).patients;
+          openSmartScanModal({ patients, onDone: () => renderDocuments() });
+        })
+      );
+    }
     if (query?.new === "1") {
       try {
         patients = (await api("/api/v1/patients")).patients;
