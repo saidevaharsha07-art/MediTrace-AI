@@ -64,6 +64,7 @@ def healthcare_summary_prompt(context: str) -> str:
         "- When information is missing, explicitly use the phrase 'Not documented in the available records.' in missing_information.\n"
         "- Highlight conflicting information. Identify missing information.\n"
         "- Distinguish documented facts from AI interpretation in clinical_summary.\n"
+        "- Patient-reported information (from voice reports) must be placed in clinical_summary.patient_reported_information and in patient_voice_reports list, each with provenance 'Patient-reported — Not clinically verified'. Never label it verified. Do not merge it into documented clinical facts, diagnoses, medications, or allergies. Preserve conflicts between patient reports and hospital documents in conflicting_information.\n"
         "- Avoid repetitive information and duplicate entries, but do not remove clinically meaningful repeated events.\n"
         "- AI clinical summary sections A-M.\n\n"
         + sanitize_document_text(context)

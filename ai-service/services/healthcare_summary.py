@@ -130,6 +130,27 @@ def build_healthcare_context(bun_client, patient_id: int, gemini: GeminiClient |
             f"Diagnosis: {r.get('diagnosis')} | Notes: {r.get('notes')} | Doctor: {r.get('doctor_name')}"
         )
 
+    # Patient-reported voice reports (provenance: not clinically verified).
+    voice_reports = []
+    try:
+        vr = bun_client.get_json(f"/api/v1/patients/{patient_id}/voice-reports")
+        voice_reports = vr.get("reports", []) if isinstance(vr, dict) else []
+    except Exception:
+        voice_reports = []
+    lines.append("\nPatient-reported voice reports (NOT clinically verified):")
+    if voice_reports:
+        for r in voice_reports:
+            lines.append(
+                f"- Voice Report ID {r.get('id')} | Submitted: {r.get('submitted_at') or r.get('created_at')} | "
+                f"Language: {r.get('language')} | Review status: {r.get('review_status')} | "
+                f"Transcript: {str(r.get('edited_transcript') or r.get('transcript') or '')[:2000]}"
+            )
+            sj = r.get("structured_json")
+            if sj:
+                lines.append(f"  Structured (patient-reported): {str(sj)[:2000]}")
+    else:
+        lines.append("- None submitted.")
+
     lines.append("\nDocuments (authorized, sensitivity-filtered):")
     source_docs: list[dict] = []
     for d in docs:

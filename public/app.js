@@ -1983,18 +1983,20 @@ async function renderRecords() {
   const role = state.user.role;
 
   if (role === "patient") {
-    const { records } = await api("/api/v1/records");
-    const body = records.length
-      ? `<div class="timeline">${records
-          .map(
-            (r) => `<div class="timeline-item">
-              <div class="tl-head"><span class="tl-title">${esc(r.title)}</span><span class="tl-date">${fmtDate(r.visit_date)}</span></div>
-              ${r.diagnosis ? `<div class="tl-body"><strong>Diagnosis:</strong> ${esc(r.diagnosis)}</div>` : ""}
-              ${r.notes ? `<div class="tl-body">${esc(r.notes)}</div>` : ""}
-              <div class="tl-doc">${icon("stethoscope", 14)} ${esc(r.doctor_name)}</div>
-            </div>`
-          )
-          .join("")}</div>`
+    const dash = await api("/api/v1/dashboard");
+    const pid = dash.patient?.id;
+    const [recRes, vrRes] = await Promise.all([
+      api("/api/v1/records"),
+      pid ? api(`/api/v1/patients/${pid}/voice-reports`).catch(() => ({ json: { reports: [] } })) : Promise.resolve({ json: { reports: [] } }),
+    ]);
+    const records = recRes.json?.records || recRes.records || [];
+    const voiceReports = vrRes.json?.reports || [];
+    const events = [];
+    for (const r of (records || [])) events.push({ kind: "record", date: r.visit_date, html: `<div class="timeline-item"><div class="tl-head"><span class="tl-title">${esc(r.title)}</span><span class="tl-date">${fmtDate(r.visit_date)}</span></div>${r.diagnosis ? `<div class="tl-body"><strong>Diagnosis:</strong> ${esc(r.diagnosis)}</div>` : ""}${r.notes ? `<div class="tl-body">${esc(r.notes)}</div>` : ""}<div class="tl-doc">${icon("stethoscope", 14)} ${esc(r.doctor_name)}</div></div>` });
+    for (const v of voiceReports) events.push({ kind: "voice", date: v.submitted_at || v.created_at, html: `<div class="timeline-item"><div class="tl-head"><span class="tl-title">Patient voice report</span><span class="tl-date">${fmtDate(v.submitted_at || v.created_at)}</span></div><div class="tl-body"><strong>Language:</strong> ${esc(v.language)} · <strong>Review:</strong> ${esc(v.review_status)}</div><div class="tl-body" style="white-space:pre-wrap">${esc((v.edited_transcript || v.transcript || "").slice(0, 300))}</div><div class="tl-doc">${icon("mic", 14)} Patient-reported — Not clinically verified</div></div>` });
+    events.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+    const body = events.length
+      ? `<div class="timeline">${events.map((e) => e.html).join("")}</div>`
       : emptyState("clipboard", "No records yet", "When your doctor adds a clinical record, it will appear here.");
     setView(
       pageHead("My Records", "Your complete visit history, shared by your treating doctors. Records are read-only for patients.") +
@@ -3175,6 +3177,20 @@ async function loadSummary(patientId, patients) {
           ${renderSummaryList("Changes", content.medications?.changes)}
           ${renderSummaryList("Conflicts", content.medications?.conflicts)}
         </div>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><div><div class="card-title">Patient-reported information</div><div class="card-sub">Patient-reported — Not clinically verified</div></div></div>
+        ${content.clinical_summary?.patient_reported_information ? `<div class="tl-body" style="white-space:pre-wrap">${esc(content.clinical_summary.patient_reported_information)}</div>` : ""}
+        ${(content.patient_voice_reports || []).length
+          ? `<ul class="activity-list">${(content.patient_voice_reports || []).map((r) => `<li class="activity-item"><div class="activity-body">
+                <div class="a-top"><strong>Voice Report #${esc(r.report_id ?? "")}</strong> · ${esc(r.submitted_at || "")} · ${esc(r.language || "")}</div>
+                <div class="a-meta">Review: ${esc(r.review_status || "pending")}</div>
+                ${r.transcript_excerpt ? `<div class="a-meta">Transcript: ${esc(r.transcript_excerpt)}</div>` : ""}
+                ${r.structured_summary ? `<div class="a-meta">Structured (patient-reported): ${esc(r.structured_summary)}</div>` : ""}
+                <div class="a-meta"><strong>${esc(r.provenance || "Patient-reported — Not clinically verified")}</strong></div>
+              </div></li>`).join("")}</ul>`
+          : emptyState("mic", "No patient reports", "No patient voice reports included.")}
       </div>
 
       <div class="card" style="margin-top:16px">

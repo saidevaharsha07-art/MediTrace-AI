@@ -440,6 +440,25 @@ function buildSummaryPdf(patient, row, content) {
     if (v.follow_up) lines.push(`  Follow-up: ${v.follow_up}`);
     lines.push("");
   }
+  // Patient-reported information (from voice reports) — separate, unverified.
+  const vrRows = db.query("SELECT id, language, transcript, edited_transcript, structured_json, review_status, submitted_at, created_at FROM voice_notes WHERE patient_id = ? AND mode = 'patient_report' ORDER BY created_at DESC").all(patient.id);
+  if (vrRows.length) {
+    lines.push("");
+    lines.push("Patient-Reported Information (NOT clinically verified):");
+    for (const r of vrRows) {
+      lines.push(`- Voice Report #${r.id} | Submitted: ${r.submitted_at || r.created_at} | Language: ${r.language} | Review: ${r.review_status}`);
+      const txt = r.edited_transcript || r.transcript || "";
+      lines.push(`  Transcript: ${String(txt).slice(0, 500)}`);
+      if (r.structured_json) lines.push(`  Structured (patient-reported): ${String(r.structured_json).slice(0, 500)}`);
+      lines.push("  Provenance: Patient-reported — Not clinically verified");
+    }
+    lines.push("");
+  }
+  // Also include any patient_voice_reports from summary content.
+  if ((content.patient_voice_reports || []).length) {
+    // already covered above if present; nothing extra
+  }
+
   lines.push("Missing information:");
   for (const x of (content.missing_information || [])) lines.push(`- ${x}`);
   lines.push("");
@@ -1310,7 +1329,9 @@ route("POST", "/api/v1/patients/:id/summaries/generate", async ({ req, user, par
   let docSql = "SELECT id FROM documents WHERE patient_id = ? AND (sensitivity IS NULL OR LOWER(sensitivity) != 'high')";
   const docRows = db.query(docSql).all(id);
   const docIds = docRows.map((d) => d.id);
-  const sourceHash = createHash("sha256").update(JSON.stringify({ records: recordIds, docs: docIds })).digest("hex");
+  const vrRows = db.query("SELECT id FROM voice_notes WHERE patient_id = ? AND mode = 'patient_report'").all(id);
+  const vrIds = vrRows.map((r) => r.id);
+  const sourceHash = createHash("sha256").update(JSON.stringify({ records: recordIds, docs: docIds, voiceReports: vrIds })).digest("hex");
 
   if (!force) {
     const latest = db.query("SELECT * FROM patient_summaries WHERE patient_id = ? ORDER BY version DESC LIMIT 1").get(id);
@@ -1537,6 +1558,7 @@ route("POST", "/api/v1/voice/report", async ({ req, user }) => {
   if (!patientId) return fail("No patient profile.", 403);
   const now = nowIso();
   const info = db.prepare(`INSERT INTO voice_notes (patient_id, user_id, role, mode, language, transcript, edited_transcript, structured_json, status, ai_status, review_status, submitted_at, created_at) VALUES (?, ?, 'patient', 'patient_report', ?, ?, ?, ?, 'submitted', ?, 'pending', ?, ?)`).run(patientId, user.id, language, transcript, edited, structured ? JSON.stringify(structured) : null, aiStatus, now, now);
+  markSummariesStale(patientId);
   logAudit({ user, action: "patient_voice_report_submitted", entity: "patient", entityId: patientId, details: `Patient voice report submitted (${language}).`, ip: clientIp(req) });
   return json({ id: info.lastInsertRowid, ok: true });
 });
@@ -1573,6 +1595,7 @@ route("POST", "/api/v1/patients/:id/voice-reports/:reportId/review", async ({ re
   if (!row) return fail("Report not found.", 404);
   const now = nowIso();
   db.prepare("UPDATE voice_notes SET review_status = 'reviewed', reviewed_by = ?, reviewed_at = ?, review_notes = ? WHERE id = ?").run(user.id, now, notes, reportId);
+  markSummariesStale(id);
   logAudit({ user, action: "patient_voice_report_reviewed", entity: "patient", entityId: id, details: `Reviewed patient voice report #${reportId}.`, ip: clientIp(req) });
   return json({ ok: true });
 });

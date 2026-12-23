@@ -68,6 +68,16 @@ class AnalyticsExplanation(BaseModel):
 
 # ---------------- Healthcare Summary (longitudinal) ----------------
 
+class PatientVoiceReportItem(BaseModel):
+    report_id: int | None = None
+    submitted_at: str | None = None
+    language: str | None = None
+    transcript_excerpt: str = ""
+    structured_summary: str = ""
+    review_status: str | None = None
+    provenance: str = "Patient-reported — Not clinically verified"
+
+
 class SourceRef(BaseModel):
     document_id: int | None = None
     record_id: int | None = None
@@ -172,6 +182,7 @@ class ClinicalSummarySections(BaseModel):
     treatment_history: str = ""
     health_progression: str = ""
     outstanding_follow_ups: str = ""
+    patient_reported_information: str = ""
     missing_information: str = ""
     conflicting_information: str = ""
     important_clinical_observations: str = ""
@@ -184,6 +195,7 @@ class HealthcareSummary(BaseModel):
     medications: MedicationOverview
     investigations: InvestigationOverview
     clinical_summary: ClinicalSummarySections
+    patient_voice_reports: list[PatientVoiceReportItem] = Field(default_factory=list)
     sources: list[SourceRef] = Field(default_factory=list)
     missing_information: list[str] = Field(default_factory=list)
     conflicting_information: list[str] = Field(default_factory=list)
