@@ -1251,6 +1251,7 @@ function createRecognizer(lang) {
   r.lang = lang;
   r.interimResults = true;
   r.continuous = true;
+  r.maxAlternatives = 1;
   return r;
 }
 
@@ -1280,21 +1281,38 @@ async function openVoiceDictationModal({ patients, onDone }) {
       const status = $("#vd-status", overlay);
       const ta = $("#vd-transcript", overlay);
       let rec = null;
+      let active = false;
       $("#vd-start", overlay).addEventListener("click", () => {
         if (!speechSupported()) { status.textContent = "Speech recognition not supported in this browser."; return; }
         const lang = $("#vd-lang", overlay).value;
         rec = createRecognizer(lang);
         if (!rec) { status.textContent = "Speech recognition unavailable."; return; }
+        active = true;
+        let baseText = ta.value;
         rec.onresult = (e) => {
-          let txt = "";
-          for (let i = e.resultIndex; i < e.results.length; i++) txt += e.results[i][0].transcript;
-          ta.value += (ta.value ? " " : "") + txt;
+          let finalTxt = "";
+          let interim = "";
+          for (let i = e.resultIndex; i < e.results.length; i++) {
+            if (e.results[i].isFinal) finalTxt += e.results[i][0].transcript;
+            else interim += e.results[i][0].transcript;
+          }
+          if (finalTxt) {
+            baseText = baseText ? baseText + " " + finalTxt : finalTxt;
+            ta.value = baseText;
+          }
+          status.textContent = interim ? "Listening: " + interim : "Recording...";
         };
-        rec.onerror = (e) => { status.textContent = "Error: " + e.error; };
-        rec.onend = () => { status.textContent = "Stopped."; };
+        rec.onerror = (e) => { if (e.error !== "no-speech") status.textContent = "Error: " + e.error; };
+        rec.onend = () => {
+          if (active) {
+            try { rec.start(); status.textContent = "Recording... (restarted)"; } catch (e) { active = false; status.textContent = "Stopped."; }
+          } else {
+            status.textContent = "Stopped.";
+          }
+        };
         try { rec.start(); status.textContent = "Recording..."; } catch (e) { status.textContent = "Could not start: " + e.message; }
       });
-      $("#vd-stop", overlay).addEventListener("click", () => { if (rec) { rec.stop(); rec = null; status.textContent = "Stopped."; } });
+      $("#vd-stop", overlay).addEventListener("click", () => { active = false; if (rec) { rec.stop(); rec = null; status.textContent = "Stopped."; } });
       $("#vd-clear", overlay).addEventListener("click", () => { ta.value = ""; });
     },
     onSubmit: async ({ overlay, close }) => {
@@ -1336,21 +1354,38 @@ function openVoiceAssistantModal(patientId) {
       const status = $("#va-status", overlay);
       const ta = $("#va-question", overlay);
       let rec = null;
+      let active = false;
       $("#va-start", overlay).addEventListener("click", () => {
         if (!speechSupported()) { status.textContent = "Speech recognition not supported."; return; }
         const lang = $("#va-lang", overlay).value;
         rec = createRecognizer(lang);
         if (!rec) { status.textContent = "Unavailable."; return; }
+        active = true;
+        let baseText = ta.value;
         rec.onresult = (e) => {
-          let txt = "";
-          for (let i = e.resultIndex; i < e.results.length; i++) txt += e.results[i][0].transcript;
-          ta.value += (ta.value ? " " : "") + txt;
+          let finalTxt = "";
+          let interim = "";
+          for (let i = e.resultIndex; i < e.results.length; i++) {
+            if (e.results[i].isFinal) finalTxt += e.results[i][0].transcript;
+            else interim += e.results[i][0].transcript;
+          }
+          if (finalTxt) {
+            baseText = baseText ? baseText + " " + finalTxt : finalTxt;
+            ta.value = baseText;
+          }
+          status.textContent = interim ? "Listening: " + interim : "Recording...";
         };
-        rec.onerror = (e) => { status.textContent = "Error: " + e.error; };
-        rec.onend = () => { status.textContent = "Stopped."; };
+        rec.onerror = (e) => { if (e.error !== "no-speech") status.textContent = "Error: " + e.error; };
+        rec.onend = () => {
+          if (active) {
+            try { rec.start(); status.textContent = "Recording... (restarted)"; } catch (e) { active = false; status.textContent = "Stopped."; }
+          } else {
+            status.textContent = "Stopped.";
+          }
+        };
         try { rec.start(); status.textContent = "Recording..."; } catch (e) { status.textContent = "Could not start: " + e.message; }
       });
-      $("#va-stop", overlay).addEventListener("click", () => { if (rec) { rec.stop(); rec = null; status.textContent = "Stopped."; } });
+      $("#va-stop", overlay).addEventListener("click", () => { active = false; if (rec) { rec.stop(); rec = null; status.textContent = "Stopped."; } });
     },
     onSubmit: async ({ overlay }) => {
       const lang = $("#va-lang", overlay).value.split("-")[0];
@@ -1415,6 +1450,7 @@ async function openVoiceReportModal(patientId) {
       const ta = $("#vr-transcript", overlay);
       const structuredEl = $("#vr-structured", overlay);
       let rec = null;
+      let active = false;
       let structuredData = null;
       let aiStatus = "not_requested";
       $("#vr-start", overlay).addEventListener("click", () => {
@@ -1423,16 +1459,32 @@ async function openVoiceReportModal(patientId) {
         if (!speechSupported()) { status.textContent = "Speech recognition not supported."; return; }
         rec = createRecognizer(lang);
         if (!rec) { status.textContent = "Unavailable."; return; }
+        active = true;
+        let baseText = ta.value;
         rec.onresult = (e) => {
-          let txt = "";
-          for (let i = e.resultIndex; i < e.results.length; i++) txt += e.results[i][0].transcript;
-          ta.value += (ta.value ? " " : "") + txt;
+          let finalTxt = "";
+          let interim = "";
+          for (let i = e.resultIndex; i < e.results.length; i++) {
+            if (e.results[i].isFinal) finalTxt += e.results[i][0].transcript;
+            else interim += e.results[i][0].transcript;
+          }
+          if (finalTxt) {
+            baseText = baseText ? baseText + " " + finalTxt : finalTxt;
+            ta.value = baseText;
+          }
+          status.textContent = interim ? "Listening: " + interim : "Recording...";
         };
-        rec.onerror = (e) => { status.textContent = "Error: " + e.error; };
-        rec.onend = () => { status.textContent = "Stopped."; };
+        rec.onerror = (e) => { if (e.error !== "no-speech") status.textContent = "Error: " + e.error; };
+        rec.onend = () => {
+          if (active) {
+            try { rec.start(); status.textContent = "Recording... (restarted)"; } catch (e) { active = false; status.textContent = "Stopped."; }
+          } else {
+            status.textContent = "Stopped.";
+          }
+        };
         try { rec.start(); status.textContent = "Recording..."; } catch (e) { status.textContent = "Could not start: " + e.message; }
       });
-      $("#vr-stop", overlay).addEventListener("click", () => { if (rec) { rec.stop(); rec = null; status.textContent = "Stopped."; } });
+      $("#vr-stop", overlay).addEventListener("click", () => { active = false; if (rec) { rec.stop(); rec = null; status.textContent = "Stopped."; } });
       $("#vr-structure", overlay).addEventListener("click", guard(async () => {
         const transcript = ta.value.trim();
         if (!transcript) { toast("Enter a report first.", "error"); return; }
