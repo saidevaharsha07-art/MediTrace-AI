@@ -1,5 +1,5 @@
 import {
-  db, dbPath, seedIfEmpty, ensureDemoAccounts, logAudit, verifyAuditChain, purgeAuditPrefix,
+  db, dbPath, seedIfEmpty, ensureDemoAccounts, ensureDemoData, logAudit, verifyAuditChain, purgeAuditPrefix,
   getSetting, setSetting, ensureConsentDefaults, hasConsent, listConsents, listConsentHistory, recordConsentChange,
   CONSENT_TYPES, CONSENT_NOTICE_VERSION,
 } from "./db.js";
@@ -51,7 +51,8 @@ const SESSION_IDLE_MS = Math.trunc(SESSION_IDLE_HOURS * 3600000);
 const bootMode = await seedIfEmpty();
 // Ensure demo accounts exist when demo login is enabled (or in non-production).
 if (!IS_PROD || DEMO_LOGIN_ENABLED) {
-  try { ensureDemoAccounts(); } catch (e) { console.error("ensureDemoAccounts failed", e?.message || e); }
+  try { ensureDemoAccounts(); } catch (e) { console.error("ensureDemoAccounts failed", e?.message || e); if (DEMO_LOGIN_ENABLED) throw e; }
+  try { ensureDemoData(); } catch (e) { console.error("ensureDemoData failed", e?.message || e); if (DEMO_LOGIN_ENABLED) throw e; }
 }
 const demoMode = !IS_PROD && (bootMode === "demo" || !!db.query("SELECT 1 FROM users WHERE email = 'admin@meditrace.in'").get());
 db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(new Date().toISOString());
