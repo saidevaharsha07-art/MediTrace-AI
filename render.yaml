@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: meditrace-rc1
+    env: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /readyz
+    disk:
+      name: meditrace-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 10000
+      - key: DATABASE_PATH
+        value: /data/meditrace.db
+      - key: BACKUP_DIR
+        value: /data/backups
+      - key: TRUST_PROXY
+        value: "1"
+      - key: COOKIE_SECURE
+        value: auto
+      - key: DOCUMENT_ENCRYPTION_KEY
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
