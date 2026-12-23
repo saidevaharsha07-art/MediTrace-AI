@@ -958,6 +958,36 @@ async function openUploadModal({ patients, presetPatientId = null, onDone }) {
   });
 }
 
+/* ------------------------------ smart scan quality ------------------- */
+function assessImageQuality(canvas) {
+  const w = canvas.width, h = canvas.height;
+  const ctx = canvas.getContext("2d");
+  const data = ctx.getImageData(0, 0, w, h).data;
+  let sum = 0, sumSq = 0, n = w * h;
+  for (let i = 0; i < data.length; i += 4) {
+    const g = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    sum += g; sumSq += g * g;
+  }
+  const mean = sum / n;
+  const variance = sumSq / n - mean * mean;
+  // Laplacian-ish blur estimate via simple gradient
+  let grad = 0;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = (y * w + x) * 4;
+      const g = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      const gx = Math.abs(g - (0.299 * data[i - 4] + 0.587 * data[i - 3] + 0.114 * data[i - 2]));
+      grad += gx;
+    }
+  }
+  const sharpness = grad / (n);
+  if (mean < 40) return { ok: false, reason: "Image is too dark. Please retake." };
+  if (mean > 230) return { ok: false, reason: "Image is too bright/blank. Please retake." };
+  if (variance < 200) return { ok: false, reason: "Image appears blank or uniform. Please photograph a document." };
+  if (sharpness < 4) return { ok: false, reason: "Image is blurry. Please retake." };
+  return { ok: true, reason: "Document appears readable." };
+}
+
 /* ------------------------------ smart scan modal --------------------- */
 async function openSmartScanModal({ patients, onDone }) {
   if (!patients?.length) {
@@ -1091,6 +1121,10 @@ async function openSmartScanModal({ patients, onDone }) {
     },
     onSubmit: async ({ close }) => {
       if (!pages.length) throw new ApiError("Capture at least one page.", 400);
+      for (let i = 0; i < pages.length; i++) {
+        const q = assessImageQuality(pages[i].canvas);
+        if (!q.ok) throw new ApiError(`Page ${i + 1}: ${q.reason}`, 400);
+      }
       const overlay = document.querySelector(".modal-overlay");
       const patientId = Number($("#ss-patient", overlay).value);
       const docType = $("#ss-type", overlay).value;
